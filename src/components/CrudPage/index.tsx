@@ -1,0 +1,623 @@
+import { PlusOutlined } from '@ant-design/icons';
+import type { ActionType, ProColumns } from '@ant-design/pro-components';
+import { PageContainer, ProTable } from '@ant-design/pro-components';
+import { request } from '@umijs/max';
+import type { FormInstance, FormRule } from 'antd';
+import {
+  App,
+  Button,
+  Col,
+  DatePicker,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Radio,
+  Row,
+  Select,
+} from 'antd';
+import type { Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
+import type { FC, ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+export interface CrudOption {
+  label: string;
+  value: string | number;
+  [key: string]: unknown;
+}
+
+export type CrudFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'decimal'
+  | 'date'
+  | 'select'
+  | 'radio'
+  | 'display';
+
+export interface CrudFieldConfig {
+  name: string;
+  label: string;
+  type: CrudFieldType;
+  required?: boolean;
+  /** 静态选项（与 optionsUrl 二选一） */
+  options?: CrudOption[];
+  /** 动态选项接口，如 /api/options/orgs */
+  optionsUrl?: string;
+  placeholder?: string;
+  maxLength?: number;
+  defaultValue?: string | number | null;
+  precision?: number;
+  /** 栅格宽度（1-24），默认 12 */
+  span?: number;
+  /** 编辑时禁用（例如主键类字段） */
+  disabledOnEdit?: boolean;
+  /**
+   * 仅 type='display' 时使用：值取自表单另一字段的选中项属性（只读展示、不提交）。
+   * textKey 缺省为选项的 label。
+   */
+  displayFrom?: { field: string; textKey?: string };
+  /**
+   * 动态选项接口模板，如 /api/options/org-accounts/{main_contract_id}；
+   * 占位字段为空时不请求。
+   */
+  optionsUrlTemplate?: string;
+  /** 选择该字段选项后，把选项上的附加属性写入表单其它字段：{ 目标字段: 选项属性名 } */
+  fillFromOption?: Record<string, string>;
+  /** 该字段变化时需要清空的其它表单字段 */
+  clearOnChange?: string[];
+  /** 仅用于辅助填充，不随表单提交 */
+  notSubmit?: boolean;
+}
+
+export interface CrudPageApi<T> {
+  openCreate: () => void;
+  openEdit: (record: T) => void;
+  /** 删除记录，成功返回 true */
+  remove: (record: T) => Promise<boolean>;
+}
+
+export interface CrudPageProps<T extends Record<string, unknown>> {
+  /** 模块中文名，用于标题与提示 */
+  title: string;
+  /** 接口前缀，如 /api/main */
+  apiBase: string;
+  columns: ProColumns<T>[];
+  fields: CrudFieldConfig[];
+  rowKey?: string;
+  modalWidth?: number;
+  scrollX?: number;
+  /** 新建/编辑弹窗是否用两列布局，默认 true */
+  twoColumn?: boolean;
+  /** 追加到操作列的其他按钮（显示在编辑/删除之前） */
+  extraActions?: (record: T) => ReactNode[];
+  /** 操作列宽度，默认 130 */
+  actionColumnWidth?: number;
+  /** 通过 ref 暴露编辑/删除方法，供详情抽屉等外部入口调用 */
+  apiRef?: { current: CrudPageApi<T> | null };
+  /** 隐藏操作列（操作入口放到详情等其它地方时使用），默认 false */
+  hideActionColumn?: boolean;
+  /** 编辑保存成功后回调（返回最新记录） */
+  onUpdated?: (record: T) => void;
+}
+
+type FieldValue = unknown;
+
+interface DisplayFieldProps {
+  field: CrudFieldConfig;
+  form: FormInstance;
+  options: CrudOption[];
+}
+
+/** 只读展示字段：按依赖字段当前选中项的附加属性（如合同的 org_name）显示 */
+const DisplayField: FC<DisplayFieldProps> = ({ field, form, options }) => {
+  const sourceValue = Form.useWatch(field.displayFrom?.field, form);
+  const textKey = field.displayFrom?.textKey ?? 'label';
+  const matched = options.find(
+    (item) =>
+      sourceValue !== undefined && String(item.value) === String(sourceValue),
+  );
+  const text = matched ? String(matched[textKey] ?? matched.label ?? '') : '';
+  return (
+    <Input
+      disabled
+      readOnly
+      value={text}
+      placeholder={field.placeholder ?? '选择后自动带出'}
+    />
+  );
+};
+
+function buildRules(field: CrudFieldConfig): FormRule[] {
+  if (!field.required || field.type === 'display') {
+    return [];
+  }
+  const isText = field.type === 'text' || field.type === 'textarea';
+  if (isText) {
+    return [
+      {
+        required: true,
+        whitespace: true,
+        message: `请填写${field.label}`,
+      },
+    ];
+  }
+  return [
+    {
+      required: true,
+      message: `请选择${field.label}`,
+    },
+  ];
+}
+
+function toFormValue(field: CrudFieldConfig, raw: FieldValue): FieldValue {
+  if (raw === undefined || raw === null || raw === '') {
+    return undefined;
+  }
+  if (field.type === 'date') {
+    return dayjs(String(raw));
+  }
+  return raw;
+}
+
+function toPayloadValue(field: CrudFieldConfig, raw: FieldValue): unknown {
+  if (field.type === 'date') {
+    if (!raw) return null;
+    if (dayjs.isDayjs(raw)) return (raw as Dayjs).format('YYYY-MM-DD');
+    return String(raw);
+  }
+  if (field.type === 'number' || field.type === 'decimal') {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+  if (field.type === 'select') {
+    return raw === undefined ? null : raw;
+  }
+  if (field.type === 'radio') {
+    return raw === undefined ? null : raw;
+  }
+  return raw === undefined || raw === null ? '' : String(raw);
+}
+
+/** 替换选项接口模板中的 {field} 占位；任一占位字段为空则返回 null（不请求） */
+function resolveTemplateUrl(
+  template: string,
+  values: Record<string, unknown>,
+): string | null {
+  let missing = false;
+  const url = template.replace(/\{(\w+)\}/g, (_match, name: string) => {
+    const value = values[name];
+    if (value === undefined || value === null || value === '') {
+      missing = true;
+      return '';
+    }
+    return encodeURIComponent(String(value));
+  });
+  return missing ? null : url;
+}
+
+/** 取字段当前可用的选项列表（静态 / 固定接口 / 依赖表单值的接口模板） */
+function findFieldOptions(
+  field: CrudFieldConfig,
+  values: Record<string, unknown>,
+  optionsMap: Record<string, CrudOption[]>,
+): CrudOption[] {
+  if (field.options) {
+    return field.options;
+  }
+  let url: string | null = null;
+  if (field.optionsUrl) {
+    url = field.optionsUrl;
+  } else if (field.optionsUrlTemplate) {
+    url = resolveTemplateUrl(field.optionsUrlTemplate, values);
+  }
+  return url ? (optionsMap[url] ?? []) : [];
+}
+
+function CrudPage<T extends Record<string, unknown>>({
+  title,
+  apiBase,
+  columns,
+  fields,
+  rowKey = 'id',
+  modalWidth = 720,
+  scrollX,
+  twoColumn = true,
+  extraActions,
+  actionColumnWidth = 130,
+  apiRef,
+  hideActionColumn = false,
+  onUpdated,
+}: CrudPageProps<T>) {
+  const { message } = App.useApp();
+  const actionRef = useRef<ActionType | null>(null);
+  const [optionsMap, setOptionsMap] = useState<Record<string, CrudOption[]>>(
+    {},
+  );
+  const [formValues, setFormValues] = useState<Record<string, unknown>>({});
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<T | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm();
+
+  // 当前需要加载的选项接口（含依赖表单值的动态模板接口）
+  const optionsUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const field of fields) {
+      if (field.optionsUrl) {
+        urls.add(field.optionsUrl);
+      }
+      if (field.optionsUrlTemplate) {
+        const url = resolveTemplateUrl(field.optionsUrlTemplate, formValues);
+        if (url) urls.add(url);
+      }
+    }
+    return Array.from(urls);
+  }, [fields, formValues]);
+  const optionsKey = optionsUrls.join('|');
+
+  useEffect(() => {
+    if (!optionsKey) return;
+    let cancelled = false;
+    for (const url of optionsUrls) {
+      request<{ success: boolean; data: CrudOption[] }>(url, {
+        method: 'GET',
+      })
+        .then((res) => {
+          if (cancelled) return;
+          setOptionsMap((prev) => ({ ...prev, [url]: res.data ?? [] }));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionsKey]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setModalOpen(true);
+  };
+
+  const openEdit = (record: T) => {
+    setEditing(record);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+  };
+
+  const buildInitialValues = (row: T | null) => {
+    const values: Record<string, unknown> = {};
+    for (const field of fields) {
+      if (field.type === 'display') continue;
+      const raw = row
+        ? row[field.name]
+        : field.defaultValue !== undefined
+          ? field.defaultValue
+          : undefined;
+      values[field.name] = toFormValue(field, raw);
+    }
+    return values;
+  };
+
+  // Form 实例复用，第二次打开弹窗时 initialValues 不会重新生效，
+  // 因此每次打开都主动重置并按当前记录填充。
+  useEffect(() => {
+    if (!modalOpen) {
+      return;
+    }
+    const initialValues = buildInitialValues(editing);
+    form.resetFields();
+    form.setFieldsValue(initialValues);
+    setFormValues(initialValues);
+  }, [modalOpen, editing, form]);
+
+  /** 字段联动：选中选项带出其它字段、字段变化时清空关联字段 */
+  const handleValuesChange = (
+    changed: Record<string, unknown>,
+    allValues: Record<string, unknown>,
+  ) => {
+    let extra: Record<string, unknown> | null = null;
+    for (const field of fields) {
+      if (!Object.hasOwn(changed, field.name)) {
+        continue;
+      }
+      if (field.clearOnChange?.length) {
+        extra = extra ?? {};
+        for (const target of field.clearOnChange) {
+          extra[target] = undefined;
+        }
+      }
+      if (field.fillFromOption) {
+        const selected = changed[field.name];
+        if (selected !== undefined && selected !== null && selected !== '') {
+          const options = findFieldOptions(field, allValues, optionsMap);
+          const matched = options.find(
+            (item) => String(item.value) === String(selected),
+          );
+          if (matched) {
+            extra = extra ?? {};
+            for (const [target, optionKey] of Object.entries(
+              field.fillFromOption,
+            )) {
+              const value = matched[optionKey];
+              extra[target] =
+                value === undefined || value === null ? '' : value;
+            }
+          }
+        }
+      }
+    }
+    let nextValues = allValues;
+    if (extra) {
+      form.setFieldsValue(extra as never);
+      nextValues = { ...allValues, ...extra };
+    }
+    setFormValues(nextValues);
+  };
+
+  const handleSubmit = async () => {
+    let values: Record<string, unknown>;
+    try {
+      values = (await form.validateFields()) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const payload: Record<string, unknown> = {};
+    for (const field of fields) {
+      if (field.type === 'display' || field.notSubmit) continue;
+      payload[field.name] = toPayloadValue(field, values[field.name]);
+    }
+
+    setSaving(true);
+    try {
+      const id = editing?.[rowKey];
+      if (editing && id !== undefined && id !== null) {
+        const res = await request<{ success: boolean; data: T }>(
+          `${apiBase}/${id}`,
+          {
+            method: 'PUT',
+            data: { ...payload, version: editing.version },
+          },
+        );
+        message.success('已更新');
+        if (res?.data) {
+          onUpdated?.(res.data);
+        }
+      } else {
+        await request(apiBase, {
+          method: 'POST',
+          data: payload,
+        });
+        message.success('已创建');
+      }
+      setModalOpen(false);
+      actionRef.current?.reload();
+    } catch {
+      // 错误提示由 request errorHandler 统一处理
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (record: T): Promise<boolean> => {
+    const id = record[rowKey];
+    try {
+      const params =
+        record.version !== undefined && record.version !== null
+          ? { version: record.version }
+          : undefined;
+      await request(`${apiBase}/${id}`, {
+        method: 'DELETE',
+        params,
+      });
+      message.success('已删除');
+      actionRef.current?.reload();
+      return true;
+    } catch {
+      // 错误提示由 request errorHandler 统一处理
+      return false;
+    }
+  };
+
+  // 暴露编辑/删除入口，供详情抽屉等外部组件调用
+  useEffect(() => {
+    if (!apiRef) {
+      return;
+    }
+    apiRef.current = {
+      openCreate,
+      openEdit,
+      remove: handleDelete,
+    };
+  });
+
+  const actionColumn: ProColumns<T> = {
+    title: '操作',
+    dataIndex: 'option',
+    valueType: 'option',
+    fixed: scrollX ? 'right' : undefined,
+    width: actionColumnWidth,
+    render: (_, record) => [
+      ...(extraActions ? extraActions(record) : []),
+      <Button
+        key="edit"
+        type="link"
+        size="small"
+        onClick={() => openEdit(record)}
+      >
+        编辑
+      </Button>,
+      <Popconfirm
+        key="delete"
+        title={`确定删除该${title}吗？`}
+        okText="删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        onConfirm={() => handleDelete(record)}
+      >
+        <Button type="link" size="small" danger>
+          删除
+        </Button>
+      </Popconfirm>,
+    ],
+  };
+
+  const tableColumns: ProColumns<T>[] = hideActionColumn
+    ? [...columns]
+    : [...columns, actionColumn];
+
+  const renderControl = (field: CrudFieldConfig) => {
+    switch (field.type) {
+      case 'textarea':
+        return (
+          <Input.TextArea
+            rows={3}
+            maxLength={field.maxLength}
+            placeholder={field.placeholder}
+            showCount={Boolean(field.maxLength)}
+          />
+        );
+      case 'number':
+      case 'decimal':
+        return (
+          <InputNumber
+            style={{ width: '100%' }}
+            precision={
+              field.precision ?? (field.type === 'number' ? 0 : undefined)
+            }
+            placeholder={field.placeholder}
+          />
+        );
+      case 'date':
+        return (
+          <DatePicker
+            style={{ width: '100%' }}
+            placeholder={field.placeholder ?? '请选择日期'}
+          />
+        );
+      case 'select': {
+        const options = findFieldOptions(field, formValues, optionsMap);
+        return (
+          <Select
+            options={options}
+            allowClear
+            showSearch={{ optionFilterProp: 'label' }}
+            placeholder={field.placeholder ?? `请选择${field.label}`}
+          />
+        );
+      }
+      case 'radio':
+        return <Radio.Group options={field.options ?? []} />;
+      case 'display': {
+        const options = findFieldOptions(field, formValues, optionsMap);
+        return <DisplayField field={field} form={form} options={options} />;
+      }
+      default:
+        return (
+          <Input
+            maxLength={field.maxLength}
+            placeholder={field.placeholder ?? `请输入${field.label}`}
+          />
+        );
+    }
+  };
+
+  const currentKey = editing ? String(editing[rowKey]) : 'new';
+  const colSpan = (field: CrudFieldConfig) =>
+    field.span ?? (twoColumn ? 12 : 24);
+
+  return (
+    <PageContainer>
+      <ProTable<T>
+        headerTitle={title}
+        actionRef={actionRef}
+        rowKey={rowKey}
+        scroll={scrollX ? { x: scrollX } : undefined}
+        search={{ labelWidth: 'auto' }}
+        columns={tableColumns}
+        request={async (params, sort) => {
+          const sortField = sort
+            ? Object.keys(sort).find((key) => sort[key])
+            : undefined;
+          const sortOrder = sortField ? sort?.[sortField] : undefined;
+          const res = await request<{
+            success: boolean;
+            data: T[];
+            total: number;
+          }>(apiBase, {
+            method: 'GET',
+            params: {
+              ...params,
+              ...(sortField && sortOrder
+                ? {
+                    sort_field: sortField,
+                    sort_order: sortOrder === 'ascend' ? 'asc' : 'desc',
+                  }
+                : {}),
+            },
+          });
+          return {
+            data: res.data,
+            total: res.total,
+            success: res.success,
+          };
+        }}
+        toolBarRender={() => [
+          <Button
+            key="create"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openCreate}
+          >
+            新建{title}
+          </Button>,
+        ]}
+      />
+      <Modal
+        title={editing ? `编辑${title}` : `新建${title}`}
+        open={modalOpen}
+        width={modalWidth}
+        onCancel={closeModal}
+        onOk={handleSubmit}
+        confirmLoading={saving}
+        okText="保存"
+        cancelText="取消"
+        destroyOnHidden
+        mask={{ closable: false }}
+      >
+        <Form
+          key={currentKey}
+          form={form}
+          layout="vertical"
+          preserve={false}
+          initialValues={buildInitialValues(editing)}
+          onValuesChange={handleValuesChange}
+        >
+          <Row gutter={16}>
+            {fields.map((field) => (
+              <Col key={field.name} span={colSpan(field)}>
+                <Form.Item
+                  name={field.type === 'display' ? undefined : field.name}
+                  label={field.label}
+                  rules={buildRules(field)}
+                >
+                  {renderControl(field)}
+                </Form.Item>
+              </Col>
+            ))}
+          </Row>
+        </Form>
+      </Modal>
+    </PageContainer>
+  );
+}
+
+export default CrudPage;

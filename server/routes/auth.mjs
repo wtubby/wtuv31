@@ -1,0 +1,138 @@
+import bcrypt from 'bcryptjs';
+import { Router } from 'express';
+import { query, queryOne } from '../db.mjs';
+
+const router = Router();
+
+/** users 表中可安全下发给前端的字段 */
+const USER_COLUMNS = [
+  'id',
+  'username',
+  'role',
+  'full_name',
+  'status',
+  'org_id',
+  'data_scope',
+  'last_login_at',
+].join(', ');
+
+/** 把 users 行转换成前端 API.CurrentUser 结构 */
+function toCurrentUser(row) {
+  return {
+    name: row.full_name || row.username,
+    userid: String(row.id),
+    access: row.role,
+    title: row.role,
+    email: '',
+    avatar: '',
+    signature: '',
+    group: '',
+    tags: [],
+    notifyCount: 0,
+    unreadCount: 0,
+    country: '',
+    phone: '',
+    address: '',
+  };
+}
+
+/** 登录 POST /api/login/account */
+router.post('/login/account', async (req, res) => {
+  const { username, password, type } = req.body ?? {};
+  try {
+    if (!username || !password) {
+      res.send({
+        status: 'error',
+        type,
+        currentAuthority: 'guest',
+      });
+      return;
+    }
+
+    const user = await queryOne(
+      `SELECT ${USER_COLUMNS}, password FROM users WHERE username = ? LIMIT 1`,
+      [username],
+    );
+
+    const passwordMatched =
+      user && (await bcrypt.compare(String(password), user.password));
+
+    if (!user || user.status !== 'active' || !passwordMatched) {
+      res.send({
+        status: 'error',
+        type,
+        currentAuthority: 'guest',
+      });
+      return;
+    }
+
+    req.session.userId = user.id;
+    await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
+
+    res.send({
+      status: 'ok',
+      type,
+      currentAuthority: user.role,
+    });
+  } catch (error) {
+    console.error('[login] failed:', error);
+    res.status(500).send({
+      status: 'error',
+      type,
+      currentAuthority: 'guest',
+    });
+  }
+});
+
+/** 当前用户 GET /api/currentUser */
+router.get('/currentUser', async (req, res) => {
+  const userId = req.session?.userId;
+  if (!userId) {
+    res.status(401).send({
+      success: false,
+      data: { isLogin: false },
+      errorCode: '401',
+      errorMessage: '请先登录！',
+    });
+    return;
+  }
+
+  try {
+    const user = await queryOne(
+      `SELECT ${USER_COLUMNS} FROM users WHERE id = ? LIMIT 1`,
+      [userId],
+    );
+
+    // 用户被删除或禁用时，直接作废当前会话
+    if (!user || user.status !== 'active') {
+      req.session.destroy(() => {});
+      res.status(401).send({
+        success: false,
+        data: { isLogin: false },
+        errorCode: '401',
+        errorMessage: '账号不存在或已停用',
+      });
+      return;
+    }
+
+    res.send({ success: true, data: toCurrentUser(user) });
+  } catch (error) {
+    console.error('[currentUser] failed:', error);
+    res.status(500).send({
+      success: false,
+      data: null,
+      errorCode: '500',
+      errorMessage: '读取当前用户失败',
+    });
+  }
+});
+
+/** 退出登录 POST /api/login/outLogin */
+router.post('/login/outLogin', (req, res) => {
+  req.session.destroy(() => {
+    res.clearCookie('wtu.sid');
+    res.send({ success: true, data: {} });
+  });
+});
+
+export default router;

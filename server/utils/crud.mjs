@@ -1,0 +1,688 @@
+import { Router } from 'express';
+import { pool } from '../db.mjs';
+import { requireAuth } from '../middleware/auth.mjs';
+import { writeOpLog } from './opLog.mjs';
+
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+/** 业务错误统一以 HTTP 200 + success:false 返回，前端 errorThrower 弹 errorMessage */
+function fail(res, errorMessage, errorCode = '400') {
+  res.send({ success: false, data: null, errorCode, errorMessage });
+}
+
+function isValidDate(str) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return (
+    date.getUTCFullYear() === y &&
+    date.getUTCMonth() === m - 1 &&
+    date.getUTCDate() === d
+  );
+}
+
+/** 按字段类型校验并规范化提交值，返回 { value } 或 { error } */
+function normalizeFieldValue(field, raw) {
+  const empty = raw === undefined || raw === null || raw === '';
+
+  if (field.type === 'boolean') {
+    if (empty) {
+      if (field.default !== undefined) return { value: field.default };
+      if (field.required) return { error: `请选择${field.label}` };
+      return { value: null };
+    }
+    const truthy =
+      raw === true || raw === 1 || raw === '1' || raw === 'true';
+    return { value: truthy ? 1 : 0 };
+  }
+
+  if (empty) {
+    if (field.required) {
+      const verb =
+        field.type === 'string' || field.type === 'textarea'
+          ? '请填写'
+          : '请选择';
+      return { error: `${verb}${field.label}` };
+    }
+    if (field.default !== undefined) return { value: field.default };
+    return { value: null };
+  }
+
+  switch (field.type) {
+    case 'string':
+    case 'textarea': {
+      const str = String(raw).trim();
+      if (!str) {
+        if (field.required) return { error: `请填写${field.label}` };
+        if (field.default !== undefined) return { value: field.default };
+        return { value: null };
+      }
+      if (field.maxLength && str.length > field.maxLength) {
+        return { error: `${field.label}不能超过 ${field.maxLength} 个字符` };
+      }
+      return { value: str };
+    }
+    case 'decimal': {
+      const str = String(raw).trim();
+      if (!/^-?\d+(\.\d+)?$/.test(str)) {
+        return { error: `${field.label}需为数字` };
+      }
+      const num = Number(str);
+      if (!Number.isFinite(num)) return { error: `${field.label}需为数字` };
+      if (field.min !== undefined && num < field.min) {
+        return { error: `${field.label}不能小于 ${field.min}` };
+      }
+      if (field.max !== undefined && num > field.max) {
+        return { error: `${field.label}不能大于 ${field.max}` };
+      }
+      return { value: num };
+    }
+    case 'int': {
+      const str = String(raw).trim();
+      if (!/^-?\d+$/.test(str)) return { error: `${field.label}需为整数` };
+      const num = Number(str);
+      if (field.min !== undefined && num < field.min) {
+        return { error: `${field.label}不能小于 ${field.min}` };
+      }
+      if (field.max !== undefined && num > field.max) {
+        return { error: `${field.label}不能大于 ${field.max}` };
+      }
+      return { value: num };
+    }
+    case 'date': {
+      const str = String(raw).trim();
+      if (!isValidDate(str)) return { error: `${field.label}日期格式不正确` };
+      return { value: str };
+    }
+    case 'enum': {
+      const str = String(raw);
+      if (!field.enumValues.includes(str)) {
+        return { error: `${field.label}取值不合法` };
+      }
+      return { value: str };
+    }
+    case 'ref': {
+      const isIdRef = !field.ref.valueColumn || field.ref.valueColumn === 'id';
+      const str = String(raw).trim();
+      if (isIdRef) {
+        if (!/^\d+$/.test(str)) return { error: `${field.label}不合法` };
+        return { value: Number(str) };
+      }
+      if (field.maxLength && str.length > field.maxLength) {
+        return { error: `${field.label}不能超过 ${field.maxLength} 个字符` };
+      }
+      return { value: str };
+    }
+    default:
+      return { error: `${field.label}类型不受支持` };
+  }
+}
+
+function refExpr(ref) {
+  return {
+    valueColumn: ref.valueColumn || 'id',
+    labelColumn: ref.labelColumn || 'name',
+  };
+}
+
+/** 查询外键引用行（返回 { v, label } 或 null） */
+async function findRef(conn, ref, value) {
+  const { valueColumn, labelColumn } = refExpr(ref);
+  let sql = `SELECT \`${valueColumn}\` AS v, \`${labelColumn}\` AS label FROM \`${ref.table}\` WHERE \`${valueColumn}\` = ?`;
+  if (ref.activeColumn) {
+    sql += ` AND \`${ref.activeColumn}\` = 1`;
+  }
+  const [rows] = await conn.query(`${sql} LIMIT 1`, [value]);
+  return rows[0] ?? null;
+}
+
+function isChanged(field, before, after) {
+  const b = before ?? null;
+  const a = after ?? null;
+  if (b === null || a === null) return b !== a;
+  if (
+    field.type === 'decimal' ||
+    field.type === 'int' ||
+    field.type === 'boolean'
+  ) {
+    return Number(b) !== Number(a);
+  }
+  return String(b) !== String(a);
+}
+
+function labelOf(config, row) {
+  if (!config.labelField) return String(row.id);
+  const value = row[config.labelField];
+  return value === null || value === undefined
+    ? String(row.id)
+    : String(value).slice(0, 200);
+}
+
+function snapshotOf(config, row) {
+  const out = { id: row.id };
+  for (const field of config.fields) {
+    out[field.name] = row[field.name] ?? null;
+  }
+  for (const autoFill of config.autoFill ?? []) {
+    out[autoFill.target] = row[autoFill.target] ?? null;
+  }
+  return out;
+}
+
+function mapDuplicateError(config, error) {
+  if (error?.code !== 'ER_DUP_ENTRY') return null;
+  const msg = String(error.sqlMessage || '');
+  for (const rule of config.uniqueRules ?? []) {
+    if (msg.includes(rule.key)) return rule.message;
+  }
+  return '记录已存在，请检查唯一字段';
+}
+
+/** 数据库 CHECK 约束对应的中文提示 */
+const CHECK_MESSAGES = {
+  ck_pay_paid_has_date: '付款状态为“已付款”时必须填写实际付款日期',
+  ck_rec_received_has_date: '收款状态为“已到账”时必须填写实际到账日期',
+  ck_bank_owner_exclusive: '银行账户必须且只能归属单位或组织之一',
+};
+
+function mapCheckConstraintError(error) {
+  if (error?.code !== 'ER_CHECK_CONSTRAINT_VIOLATED') return null;
+  const msg = String(error.sqlMessage || '');
+  for (const [key, text] of Object.entries(CHECK_MESSAGES)) {
+    if (msg.includes(key)) return text;
+  }
+  return '数据不满足业务约束条件';
+}
+
+/** 生成带 JOIN 的 SELECT 前缀，返回 { selectSql, fromSql } */
+function buildQueryParts(config) {
+  const joins = (config.joins ?? []).map((j) => j.sql).join(' ');
+  const extraCols = [];
+  for (const join of config.joins ?? []) {
+    for (const [alias, expr] of Object.entries(join.columns ?? {})) {
+      extraCols.push(`${expr} AS \`${alias}\``);
+    }
+  }
+  // 额外计算列（如按合同汇总的收款/开票金额）
+  for (const column of config.extraColumns ?? []) {
+    extraCols.push(`${column.expr} AS \`${column.alias}\``);
+  }
+  const selectSql = `SELECT t.*${extraCols.length ? `, ${extraCols.join(', ')}` : ''} FROM \`${config.table}\` t ${joins}`;
+  const fromSql = `FROM \`${config.table}\` t ${joins}`;
+  return { selectSql, fromSql };
+}
+
+/** 列表排序：仅允许按配置字段排序，空值始终排在最后 */
+function resolveOrderBy(config, query) {
+  const defaultOrder = config.orderBy || 't.id DESC';
+  const sortField =
+    typeof query.sort_field === 'string' ? query.sort_field : '';
+  const sortOrder =
+    query.sort_order === 'asc'
+      ? 'ASC'
+      : query.sort_order === 'desc'
+        ? 'DESC'
+        : null;
+  if (
+    !sortField ||
+    !sortOrder ||
+    !(config.fields ?? []).some((field) => field.name === sortField)
+  ) {
+    return defaultOrder;
+  }
+  return `(t.\`${sortField}\` IS NULL) ASC, t.\`${sortField}\` ${sortOrder}, t.id DESC`;
+}
+
+async function fetchRowById(conn, config, id) {
+  const { selectSql } = buildQueryParts(config);
+  const [rows] = await conn.query(`${selectSql} WHERE t.id = ? LIMIT 1`, [
+    id,
+  ]);
+  return rows[0] ?? null;
+}
+
+function parseId(value) {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * 通用 CRUD 路由工厂
+ * 配置项：
+ *  - moduleKey / table / labelField / orgField
+ *  - fields: [{ name, label, type, required, default, enumValues, maxLength, min, max, immutable, ref }]
+ *  - autoFill: [{ target, source, ref }]
+ *  - joins: [{ sql, columns: { alias: expr } }]
+ *  - keywordColumns: [SQL 表达式（带 t./join 别名）]
+ *  - orderBy / uniqueRules
+ */
+export function createCrudRouter(config) {
+  const router = Router();
+  router.use(requireAuth);
+
+  const { selectSql, fromSql } = buildQueryParts(config);
+
+  /** 列表 GET / */
+  router.get('/', async (req, res) => {
+    try {
+      const current = Math.max(
+        Number.parseInt(req.query.current, 10) || 1,
+        1,
+      );
+      const pageSize = Math.min(
+        Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
+        100,
+      );
+      const keyword = req.query.keyword
+        ? String(req.query.keyword).trim()
+        : '';
+
+      const where = [];
+      const params = [];
+      if (keyword && config.keywordColumns?.length) {
+        where.push(`(${config.keywordColumns.map((c) => `${c} LIKE ?`).join(' OR ')})`);
+        const kw = `%${keyword}%`;
+        for (let i = 0; i < config.keywordColumns.length; i += 1) {
+          params.push(kw);
+        }
+      }
+      for (const field of config.fields) {
+        if (
+          field.type !== 'enum' &&
+          field.type !== 'ref' &&
+          field.type !== 'boolean'
+        ) {
+          continue;
+        }
+        const raw = req.query[field.name];
+        if (raw === undefined || raw === '') continue;
+        where.push(`t.\`${field.name}\` = ?`);
+        params.push(String(raw));
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderBy = resolveOrderBy(config, req.query);
+
+      const [[countRow]] = await pool.query(
+        `SELECT COUNT(*) AS total ${fromSql} ${whereSql}`,
+        params,
+      );
+      const [rows] = await pool.query(
+        `${selectSql} ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+        [...params, pageSize, (current - 1) * pageSize],
+      );
+
+      res.send({
+        success: true,
+        data: rows,
+        total: Number(countRow?.total ?? 0),
+      });
+    } catch (error) {
+      console.error(`[${config.moduleKey}] list failed:`, error);
+      fail(res, `查询${config.title}列表失败`, '500');
+    }
+  });
+
+  /** 新建 POST / */
+  router.post('/', async (req, res) => {
+    const body = req.body ?? {};
+    const values = {};
+    for (const field of config.fields) {
+      if (field.derived) continue;
+      const result = normalizeFieldValue(
+        field,
+        hasOwn(body, field.name) ? body[field.name] : undefined,
+      );
+      if (result.error) {
+        fail(res, result.error);
+        return;
+      }
+      values[field.name] = result.value;
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const field of config.fields) {
+        if (field.derived) continue;
+        if (field.type === 'ref' && values[field.name] !== null) {
+          const row = await findRef(conn, field.ref, values[field.name]);
+          if (!row) {
+            await conn.rollback();
+            fail(res, `${field.label}不存在或已停用`);
+            return;
+          }
+        }
+      }
+      for (const autoFill of config.autoFill ?? []) {
+        const sourceValue = values[autoFill.source];
+        if (sourceValue === null || sourceValue === undefined) {
+          values[autoFill.target] = null;
+          continue;
+        }
+        const row = await findRef(conn, autoFill.ref, sourceValue);
+        values[autoFill.target] = row ? row.label : null;
+      }
+      // 派生字段：根据来源字段（如关联合同）自动带出值，忽略客户端提交
+      for (const field of config.fields) {
+        if (!field.derived) continue;
+        const {
+          source,
+          table,
+          valueColumn = 'id',
+          resultColumn,
+        } = field.derived;
+        const sourceValue = values[source];
+        if (sourceValue === null || sourceValue === undefined) {
+          if (field.required) {
+            await conn.rollback();
+            fail(res, `缺少${field.label}的来源数据`);
+            return;
+          }
+          values[field.name] = null;
+          continue;
+        }
+        const [derivedRows] = await conn.query(
+          `SELECT \`${resultColumn}\` AS v FROM \`${table}\` WHERE \`${valueColumn}\` = ? LIMIT 1`,
+          [sourceValue],
+        );
+        if (!derivedRows.length) {
+          await conn.rollback();
+          fail(res, `${field.label}带出失败，关联数据不存在`);
+          return;
+        }
+        values[field.name] = derivedRows[0].v;
+      }
+
+      const cols = Object.keys(values);
+      const [result] = await conn.query(
+        `INSERT INTO \`${config.table}\` (${cols.map((c) => `\`${c}\``).join(', ')}, \`version\`, \`creator_id\`, \`created_at\`, \`updated_at\`) VALUES (${cols.map(() => '?').join(', ')}, 0, ?, NOW(), NOW())`,
+        [...cols.map((c) => values[c]), req.currentUser.id],
+      );
+      const created = await fetchRowById(conn, config, result.insertId);
+      await writeOpLog(conn, {
+        orgId: config.orgField ? (created[config.orgField] ?? null) : null,
+        module: config.moduleKey,
+        recordId: created.id,
+        recordLabel: labelOf(config, created),
+        action: 'create',
+        operator: req.currentUser,
+        changes: snapshotOf(config, created),
+      });
+      await conn.commit();
+      res.send({ success: true, data: created });
+    } catch (error) {
+      await conn.rollback().catch(() => {});
+      const dupMessage = mapDuplicateError(config, error);
+      if (dupMessage) {
+        fail(res, dupMessage);
+        return;
+      }
+      const checkMessage = mapCheckConstraintError(error);
+      if (checkMessage) {
+        fail(res, checkMessage);
+        return;
+      }
+      console.error(`[${config.moduleKey}] create failed:`, error);
+      fail(res, `新建${config.title}失败`, '500');
+    } finally {
+      conn.release();
+    }
+  });
+
+  /** 编辑 PUT /:id（支持部分字段 + version 乐观锁） */
+  router.put('/:id', async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) {
+      fail(res, '记录ID无效');
+      return;
+    }
+    const body = req.body ?? {};
+    const version = Number(body.version);
+    if (!Number.isInteger(version) || version < 0) {
+      fail(res, '缺少版本号');
+      return;
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM \`${config.table}\` WHERE id = ? FOR UPDATE`,
+        [id],
+      );
+      const existing = rows[0];
+      if (!existing) {
+        await conn.rollback();
+        fail(res, '记录不存在', '404');
+        return;
+      }
+      if (Number(existing.version) !== version) {
+        await conn.rollback();
+        fail(res, '数据已被其他操作修改，请刷新后重试', '409');
+        return;
+      }
+
+      const updates = [];
+      const params = [];
+      const changes = {};
+      const merged = {};
+
+      for (const field of config.fields) {
+        if (field.derived) continue;
+        if (!hasOwn(body, field.name)) continue;
+        if (field.immutable) {
+          if (String(body[field.name] ?? '') !== String(existing[field.name] ?? '')) {
+            await conn.rollback();
+            fail(res, `${field.label}不允许修改`);
+            return;
+          }
+          continue;
+        }
+        const result = normalizeFieldValue(field, body[field.name]);
+        if (result.error) {
+          await conn.rollback();
+          fail(res, result.error);
+          return;
+        }
+        merged[field.name] = result.value;
+        if (isChanged(field, existing[field.name], result.value)) {
+          updates.push(`\`${field.name}\` = ?`);
+          params.push(result.value);
+          changes[field.name] = {
+            before: existing[field.name] ?? null,
+            after: result.value,
+          };
+        }
+      }
+
+      for (const field of config.fields) {
+        if (field.derived) continue;
+        if (
+          field.type === 'ref' &&
+          !field.immutable &&
+          hasOwn(body, field.name) &&
+          merged[field.name] !== null
+        ) {
+          const row = await findRef(conn, field.ref, merged[field.name]);
+          if (!row) {
+            await conn.rollback();
+            fail(res, `${field.label}不存在或已停用`);
+            return;
+          }
+        }
+      }
+
+      for (const autoFill of config.autoFill ?? []) {
+        if (!hasOwn(body, autoFill.source)) continue;
+        const sourceValue = merged[autoFill.source] ?? null;
+        let targetValue = null;
+        if (sourceValue !== null) {
+          const row = await findRef(conn, autoFill.ref, sourceValue);
+          targetValue = row ? row.label : null;
+        }
+        if (existing[autoFill.target] !== targetValue) {
+          updates.push(`\`${autoFill.target}\` = ?`);
+          params.push(targetValue);
+          changes[autoFill.target] = {
+            before: existing[autoFill.target] ?? null,
+            after: targetValue,
+          };
+        }
+      }
+
+      // 派生字段：来源字段变化时自动重新带出（忽略客户端对派生字段的直接修改）
+      for (const field of config.fields) {
+        if (!field.derived) continue;
+        const {
+          source,
+          table,
+          valueColumn = 'id',
+          resultColumn,
+        } = field.derived;
+        if (!hasOwn(body, source)) continue;
+        const sourceValue = merged[source] ?? null;
+        let targetValue = null;
+        if (sourceValue !== null) {
+          const [derivedRows] = await conn.query(
+            `SELECT \`${resultColumn}\` AS v FROM \`${table}\` WHERE \`${valueColumn}\` = ? LIMIT 1`,
+            [sourceValue],
+          );
+          if (!derivedRows.length) {
+            await conn.rollback();
+            fail(res, `${field.label}带出失败，关联数据不存在`);
+            return;
+          }
+          targetValue = derivedRows[0].v;
+        }
+        if (
+          String(existing[field.name] ?? '') !== String(targetValue ?? '')
+        ) {
+          updates.push(`\`${field.name}\` = ?`);
+          params.push(targetValue);
+          changes[field.name] = {
+            before: existing[field.name] ?? null,
+            after: targetValue,
+          };
+        }
+      }
+
+      if (updates.length === 0) {
+        const current = await fetchRowById(conn, config, id);
+        await conn.rollback();
+        res.send({ success: true, data: current });
+        return;
+      }
+
+      const [result] = await conn.query(
+        `UPDATE \`${config.table}\` SET ${updates.join(', ')}, \`version\` = \`version\` + 1, \`updated_at\` = NOW() WHERE id = ? AND \`version\` = ?`,
+        [...params, id, version],
+      );
+      if (result.affectedRows === 0) {
+        await conn.rollback();
+        fail(res, '数据已被其他操作修改，请刷新后重试', '409');
+        return;
+      }
+
+      const updated = await fetchRowById(conn, config, id);
+      await writeOpLog(conn, {
+        orgId: config.orgField ? (updated[config.orgField] ?? null) : null,
+        module: config.moduleKey,
+        recordId: id,
+        recordLabel: labelOf(config, updated),
+        action: 'update',
+        operator: req.currentUser,
+        changes,
+      });
+      await conn.commit();
+      res.send({ success: true, data: updated });
+    } catch (error) {
+      await conn.rollback().catch(() => {});
+      const dupMessage = mapDuplicateError(config, error);
+      if (dupMessage) {
+        fail(res, dupMessage);
+        return;
+      }
+      const checkMessage = mapCheckConstraintError(error);
+      if (checkMessage) {
+        fail(res, checkMessage);
+        return;
+      }
+      console.error(`[${config.moduleKey}] update failed:`, error);
+      fail(res, `更新${config.title}失败`, '500');
+    } finally {
+      conn.release();
+    }
+  });
+
+  /** 删除 DELETE /:id?version=x */
+  router.delete('/:id', async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) {
+      fail(res, '记录ID无效');
+      return;
+    }
+    const rawVersion = req.query.version;
+    const version = rawVersion === undefined ? null : Number(rawVersion);
+    if (version !== null && (!Number.isInteger(version) || version < 0)) {
+      fail(res, '版本号不合法');
+      return;
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM \`${config.table}\` WHERE id = ? FOR UPDATE`,
+        [id],
+      );
+      const existing = rows[0];
+      if (!existing) {
+        await conn.rollback();
+        fail(res, '记录不存在', '404');
+        return;
+      }
+
+      await writeOpLog(conn, {
+        orgId: config.orgField ? (existing[config.orgField] ?? null) : null,
+        module: config.moduleKey,
+        recordId: existing.id,
+        recordLabel: labelOf(config, existing),
+        action: 'delete',
+        operator: req.currentUser,
+        changes: snapshotOf(config, existing),
+      });
+
+      const deleteSql =
+        version === null
+          ? `DELETE FROM \`${config.table}\` WHERE id = ?`
+          : `DELETE FROM \`${config.table}\` WHERE id = ? AND \`version\` = ?`;
+      const deleteParams = version === null ? [id] : [id, version];
+      try {
+        const [result] = await conn.query(deleteSql, deleteParams);
+        if (result.affectedRows === 0) {
+          await conn.rollback();
+          fail(res, '数据已被其他操作修改，请刷新后重试', '409');
+          return;
+        }
+      } catch (error) {
+        if (error.code === 'ER_ROW_IS_REFERENCED_2') {
+          await conn.rollback();
+          fail(res, '该记录已被其他业务数据引用，无法删除');
+          return;
+        }
+        throw error;
+      }
+
+      await conn.commit();
+      res.send({ success: true, data: {} });
+    } catch (error) {
+      await conn.rollback().catch(() => {});
+      console.error(`[${config.moduleKey}] delete failed:`, error);
+      fail(res, `删除${config.title}失败`, '500');
+    } finally {
+      conn.release();
+    }
+  });
+
+  return router;
+}

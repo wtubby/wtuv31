@@ -1,0 +1,818 @@
+import { createCrudRouter } from '../utils/crud.mjs';
+
+/** 通用外键引用定义 */
+const ORG_REF = {
+  table: 'orgs',
+  valueColumn: 'id',
+  labelColumn: 'name',
+  activeColumn: 'is_active',
+};
+const COMPANY_REF = { table: 'company', valueColumn: 'id', labelColumn: 'name' };
+const MAIN_REF = {
+  table: 'main_contracts',
+  valueColumn: 'id',
+  labelColumn: 'contract_name',
+};
+const SUB_REF = {
+  table: 'sub_contracts',
+  valueColumn: 'id',
+  labelColumn: 'contract_name',
+};
+const FILE_MODULE_REF = {
+  table: 'file_modules',
+  valueColumn: 'file_module',
+  labelColumn: 'description',
+};
+const FILE_TAG_REF = {
+  table: 'file_tags',
+  valueColumn: 'tag_key',
+  labelColumn: 'tag_name',
+};
+
+const CONTRACT_STATUS = ['unsigned', 'in_progress', 'completed', 'finalized'];
+
+/** 各业务模块 CRUD 配置（moduleKey 与侧边导航、op_logs.module 一致） */
+const CONFIGS = [
+  /* 1. 总包合同 main → main_contracts */
+  {
+    moduleKey: 'main',
+    title: '总包合同',
+    table: 'main_contracts',
+    labelField: 'contract_name',
+    orgField: 'org_id',
+    keywordColumns: ['t.contract_name', 't.client_name'],
+    orderBy: 't.id DESC',
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_short_name: 'o.short_name' },
+      },
+    ],
+    // 合同维度的收款合计与销项开票合计（用于列表「收款」「开票」进度）
+    extraColumns: [
+      {
+        alias: 'received_amt',
+        expr: '(SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = t.id)',
+      },
+      {
+        alias: 'invoiced_amt',
+        expr: '(SELECT COALESCE(SUM(io.inv_amt), 0) FROM invoice_out io WHERE io.main_contract_id = t.id)',
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'client_id',
+        label: '发包单位',
+        type: 'ref',
+        required: true,
+        ref: COMPANY_REF,
+      },
+      {
+        name: 'contract_name',
+        label: '合同名称',
+        type: 'string',
+        required: true,
+        maxLength: 500,
+      },
+      {
+        name: 'status',
+        label: '合同状态',
+        type: 'enum',
+        default: 'unsigned',
+        enumValues: CONTRACT_STATUS,
+      },
+      {
+        name: 'contract_amt',
+        label: '合同金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      { name: 'settle_amt', label: '结算金额', type: 'decimal', min: 0 },
+      { name: 'sign_date', label: '签约日期', type: 'date' },
+      { name: 'start_date', label: '开工日期', type: 'date' },
+      { name: 'finish_date', label: '竣工日期', type: 'date' },
+      { name: 'settle_date', label: '结算日期', type: 'date' },
+      {
+        name: 'warranty_years',
+        label: '保修年限（年）',
+        type: 'decimal',
+        min: 0,
+        max: 99.9,
+      },
+      { name: 'warranty_date', label: '保修截止日期', type: 'date' },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+    autoFill: [
+      { target: 'org_name', source: 'org_id', ref: ORG_REF },
+      { target: 'client_name', source: 'client_id', ref: COMPANY_REF },
+    ],
+  },
+
+  /* 2. 分包合同 sub → sub_contracts */
+  {
+    moduleKey: 'sub',
+    title: '分包合同',
+    table: 'sub_contracts',
+    labelField: 'contract_name',
+    orgField: 'org_id',
+    keywordColumns: ['t.contract_name', 't.vendor_name'],
+    orderBy: 't.id DESC',
+    joins: [
+      {
+        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
+        columns: { main_contract_name: 'mc.contract_name' },
+      },
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_short_name: 'o.short_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'vendor_id',
+        label: '分包/供应单位',
+        type: 'ref',
+        required: true,
+        ref: COMPANY_REF,
+      },
+      {
+        name: 'main_contract_id',
+        label: '关联总包合同',
+        type: 'ref',
+        required: true,
+        ref: MAIN_REF,
+      },
+      {
+        name: 'contract_name',
+        label: '分包合同名称',
+        type: 'string',
+        required: true,
+        maxLength: 500,
+      },
+      {
+        name: 'type',
+        label: '分包类型',
+        type: 'enum',
+        required: true,
+        enumValues: ['specialty', 'labor', 'service', 'material'],
+      },
+      {
+        name: 'status',
+        label: '合同状态',
+        type: 'enum',
+        default: 'unsigned',
+        enumValues: CONTRACT_STATUS,
+      },
+      {
+        name: 'contract_amt',
+        label: '合同金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      { name: 'settle_amt', label: '结算金额', type: 'decimal', min: 0 },
+      { name: 'sign_date', label: '签约日期', type: 'date' },
+      { name: 'start_date', label: '开工日期', type: 'date' },
+      { name: 'finish_date', label: '竣工日期', type: 'date' },
+      { name: 'settle_date', label: '结算日期', type: 'date' },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+    autoFill: [
+      { target: 'org_name', source: 'org_id', ref: ORG_REF },
+      { target: 'vendor_name', source: 'vendor_id', ref: COMPANY_REF },
+    ],
+  },
+
+  /* 3. 收款管理 receive → receipts */
+  {
+    moduleKey: 'receive',
+    title: '收款',
+    table: 'receipts',
+    labelField: 'payer_name',
+    orgField: 'org_id',
+    keywordColumns: ['t.payer_name', 't.payee_name', 'mc.contract_name'],
+    orderBy: 't.id DESC',
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
+        columns: { main_contract_name: 'mc.contract_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+        // 不接收客户端提交，由所选总包合同自动带出
+        derived: {
+          source: 'main_contract_id',
+          table: 'main_contracts',
+          resultColumn: 'org_id',
+        },
+      },
+      {
+        name: 'main_contract_id',
+        label: '关联总包合同',
+        type: 'ref',
+        required: true,
+        ref: MAIN_REF,
+      },
+      { name: 'apply_date', label: '请款日期', type: 'date', required: true },
+      { name: 'rec_date', label: '实际到账日期', type: 'date' },
+      {
+        name: 'rec_amt',
+        label: '收款金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      {
+        name: 'payer_name',
+        label: '付款方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: 'payee_name',
+        label: '收款方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: 'status',
+        label: '收款状态',
+        type: 'enum',
+        default: 'applied',
+        enumValues: ['applied', 'received'],
+      },
+      { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
+      { name: 'acct_no', label: '收款账号', type: 'string', maxLength: 30 },
+      { name: 'acct_bank', label: '开户银行', type: 'string', maxLength: 200 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+
+  /* 4. 付款管理 pay → payments */
+  {
+    moduleKey: 'pay',
+    title: '付款',
+    table: 'payments',
+    labelField: 'payee_name',
+    orgField: 'org_id',
+    keywordColumns: ['t.payer_name', 't.payee_name', 'sc.contract_name'],
+    orderBy: 't.id DESC',
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
+        columns: { sub_contract_name: 'sc.contract_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'sub_contract_id',
+        label: '关联分包合同',
+        type: 'ref',
+        required: true,
+        ref: SUB_REF,
+      },
+      { name: 'pay_date', label: '实际付款日期', type: 'date' },
+      {
+        name: 'pay_amt',
+        label: '付款金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      { name: 'apply_date', label: '付款申请日期', type: 'date' },
+      {
+        name: 'status',
+        label: '付款状态',
+        type: 'enum',
+        default: 'applied',
+        enumValues: ['applied', 'paid'],
+      },
+      {
+        name: 'payer_name',
+        label: '付款方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: 'payee_name',
+        label: '收款方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
+      { name: 'acct_no', label: '收款账号', type: 'string', maxLength: 30 },
+      { name: 'acct_bank', label: '开户银行', type: 'string', maxLength: 200 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+
+  /* 5. 进项发票 in → invoice_in */
+  {
+    moduleKey: 'in',
+    title: '进项发票',
+    table: 'invoice_in',
+    labelField: 'inv_no',
+    orgField: 'org_id',
+    keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
+    orderBy: 't.id DESC',
+    uniqueRules: [{ key: 'uk_inv_in_no', message: '发票号码+发票代码已存在' }],
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
+        columns: { sub_contract_name: 'sc.contract_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'sub_contract_id',
+        label: '关联分包合同',
+        type: 'ref',
+        required: true,
+        ref: SUB_REF,
+      },
+      {
+        name: 'inv_no',
+        label: '发票号码',
+        type: 'string',
+        required: true,
+        maxLength: 50,
+      },
+      {
+        name: 'inv_code',
+        label: '发票代码',
+        type: 'string',
+        default: '',
+        maxLength: 20,
+      },
+      {
+        name: 'inv_amt',
+        label: '发票金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      {
+        name: 'buyer_name',
+        label: '购买方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: 'seller_name',
+        label: '销售方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      { name: 'inv_date', label: '开票日期', type: 'date', required: true },
+      { name: 'tax_rate', label: '税率(%)', type: 'decimal', min: 0, max: 100 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+
+  /* 6. 销项发票 out → invoice_out */
+  {
+    moduleKey: 'out',
+    title: '销项发票',
+    table: 'invoice_out',
+    labelField: 'inv_no',
+    orgField: 'org_id',
+    keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
+    orderBy: 't.id DESC',
+    uniqueRules: [{ key: 'uk_inv_out_no', message: '发票号码+发票代码已存在' }],
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
+        columns: { main_contract_name: 'mc.contract_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'main_contract_id',
+        label: '关联总包合同',
+        type: 'ref',
+        required: true,
+        ref: MAIN_REF,
+      },
+      { name: 'inv_date', label: '开票日期', type: 'date', required: true },
+      {
+        name: 'inv_no',
+        label: '发票号码',
+        type: 'string',
+        required: true,
+        maxLength: 50,
+      },
+      {
+        name: 'inv_code',
+        label: '发票代码',
+        type: 'string',
+        default: '',
+        maxLength: 20,
+      },
+      {
+        name: 'inv_amt',
+        label: '发票金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      {
+        name: 'buyer_name',
+        label: '购买方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      {
+        name: 'seller_name',
+        label: '销售方名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
+      { name: 'tax_rate', label: '税率(%)', type: 'decimal', min: 0, max: 100 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+
+  /* 7. 担保管理 bond → bonds */
+  {
+    moduleKey: 'bond',
+    title: '担保',
+    table: 'bonds',
+    labelField: 'type',
+    orgField: 'org_id',
+    keywordColumns: ['t.issuer', 't.payee_acct_name', 't.payer_acct_name'],
+    orderBy: 't.id DESC',
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
+        columns: { main_contract_name: 'mc.contract_name' },
+      },
+      {
+        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
+        columns: { sub_contract_name: 'sc.contract_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'main_contract_id',
+        label: '关联总包合同',
+        type: 'ref',
+        ref: MAIN_REF,
+      },
+      {
+        name: 'sub_contract_id',
+        label: '关联分包合同',
+        type: 'ref',
+        ref: SUB_REF,
+      },
+      {
+        name: 'type',
+        label: '担保类型',
+        type: 'enum',
+        required: true,
+        enumValues: ['performance', 'migrant_worker', 'other'],
+      },
+      {
+        name: 'plan_amt',
+        label: '合同约定金额',
+        type: 'decimal',
+        required: true,
+        min: 0,
+      },
+      {
+        name: 'plan_form',
+        label: '合同约定形式',
+        type: 'enum',
+        default: 'any',
+        enumValues: ['cash', 'letter', 'any'],
+      },
+      {
+        name: 'actual_form',
+        label: '实际缴纳形式',
+        type: 'enum',
+        enumValues: ['cash', 'letter'],
+      },
+      { name: 'actual_amt', label: '实际缴纳金额', type: 'decimal', min: 0 },
+      {
+        name: 'status',
+        label: '状态',
+        type: 'enum',
+        default: 'pending',
+        enumValues: [
+          'pending',
+          'in_force',
+          'refunded',
+          'expired',
+          'replaced',
+        ],
+      },
+      {
+        name: 'payee_acct_name',
+        label: '收款方账户名',
+        type: 'string',
+        maxLength: 200,
+      },
+      { name: 'payee_acct_no', label: '收款方账号', type: 'string', maxLength: 30 },
+      {
+        name: 'payee_acct_bank',
+        label: '收款方开户银行',
+        type: 'string',
+        maxLength: 200,
+      },
+      { name: 'issuer', label: '开立机构', type: 'string', maxLength: 100 },
+      {
+        name: 'payer_acct_name',
+        label: '缴纳方账户名',
+        type: 'string',
+        maxLength: 200,
+      },
+      { name: 'payer_acct_no', label: '缴纳方账号', type: 'string', maxLength: 30 },
+      {
+        name: 'payer_acct_bank',
+        label: '缴纳方开户银行',
+        type: 'string',
+        maxLength: 200,
+      },
+      { name: 'start_date', label: '生效日期', type: 'date' },
+      { name: 'end_date', label: '到期日期', type: 'date' },
+      { name: 'close_date', label: '实际终止日期', type: 'date' },
+      { name: 'refund_amt', label: '实际退还金额', type: 'decimal', min: 0 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+
+  /* 8. 单位管理 company → company */
+  {
+    moduleKey: 'company',
+    title: '单位',
+    table: 'company',
+    labelField: 'name',
+    keywordColumns: ['t.name', 't.credit_code'],
+    orderBy: 't.id DESC',
+    uniqueRules: [
+      { key: 'uk_company_credit', message: '统一社会信用代码已存在' },
+    ],
+    fields: [
+      { name: 'name', label: '公司名称', type: 'string', required: true, maxLength: 200 },
+      {
+        name: 'credit_code',
+        label: '统一社会信用代码/证件号',
+        type: 'string',
+        required: true,
+        maxLength: 30,
+      },
+      { name: 'legal_person', label: '法定代表人', type: 'string', maxLength: 50 },
+      { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
+      { name: 'establish_date', label: '成立时间', type: 'date' },
+      { name: 'address', label: '地址', type: 'string', maxLength: 500 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+      {
+        name: 'status',
+        label: '状态',
+        type: 'enum',
+        default: 'active',
+        enumValues: ['active', 'disabled'],
+      },
+    ],
+  },
+
+  /* 9. 组织管理 org → orgs */
+  {
+    moduleKey: 'org',
+    title: '组织',
+    table: 'orgs',
+    labelField: 'name',
+    keywordColumns: ['t.name', 't.code', 't.short_name'],
+    orderBy: 't.id ASC',
+    uniqueRules: [
+      { key: 'uk_orgs_code', message: '组织编码已存在' },
+      { key: 'uk_orgs_name', message: '组织名称已存在' },
+      { key: 'uk_orgs_credit', message: '统一社会信用代码已存在' },
+    ],
+    fields: [
+      { name: 'code', label: '组织编码', type: 'string', required: true, maxLength: 50 },
+      { name: 'name', label: '组织全称', type: 'string', required: true, maxLength: 200 },
+      { name: 'short_name', label: '简称', type: 'string', maxLength: 50 },
+      {
+        name: 'credit_code',
+        label: '统一社会信用代码',
+        type: 'string',
+        required: true,
+        maxLength: 30,
+      },
+      { name: 'is_active', label: '启用', type: 'boolean', default: 1 },
+    ],
+  },
+
+  /* 10. 系统管理 system → sys_settings */
+  {
+    moduleKey: 'system',
+    title: '系统设置',
+    table: 'sys_settings',
+    labelField: 'setting_key',
+    keywordColumns: ['t.setting_key', 't.label'],
+    orderBy: 't.sort_order ASC, t.id ASC',
+    uniqueRules: [
+      { key: 'uk_sys_settings_key', message: '设置键已存在' },
+    ],
+    fields: [
+      {
+        name: 'setting_key',
+        label: '设置键',
+        type: 'string',
+        required: true,
+        maxLength: 64,
+        immutable: true,
+      },
+      {
+        name: 'setting_value',
+        label: '设置值',
+        type: 'textarea',
+        maxLength: 1000,
+      },
+      {
+        name: 'value_type',
+        label: '值类型',
+        type: 'enum',
+        default: 'string',
+        enumValues: ['string', 'boolean', 'number', 'json'],
+      },
+      { name: 'label', label: '中文名称', type: 'string', maxLength: 100 },
+      { name: 'description', label: '说明', type: 'string', maxLength: 200 },
+      { name: 'is_public', label: '登录前可读', type: 'boolean', default: 0 },
+      { name: 'sort_order', label: '排序', type: 'int', default: 0 },
+    ],
+  },
+
+  /* 11. 文件管理 file → files */
+  {
+    moduleKey: 'file',
+    title: '文件',
+    table: 'files',
+    labelField: 'orig_filename',
+    orgField: 'org_id',
+    keywordColumns: ['t.orig_filename', 't.file_path'],
+    orderBy: 't.id DESC',
+    uniqueRules: [{ key: 'uk_file_path', message: '文件存储路径已存在' }],
+    joins: [
+      {
+        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
+        columns: { org_name: 'o.name' },
+      },
+      {
+        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
+        columns: { main_contract_name: 'mc.contract_name' },
+      },
+      {
+        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
+        columns: { sub_contract_name: 'sc.contract_name' },
+      },
+      {
+        sql: 'LEFT JOIN file_modules fm ON fm.file_module = t.file_module',
+        columns: { file_module_label: 'fm.description' },
+      },
+      {
+        sql: 'LEFT JOIN file_tags ft ON ft.tag_key = t.file_tag',
+        columns: { file_tag_label: 'ft.tag_name' },
+      },
+    ],
+    fields: [
+      {
+        name: 'org_id',
+        label: '签约主体',
+        type: 'ref',
+        required: true,
+        ref: ORG_REF,
+      },
+      {
+        name: 'main_contract_id',
+        label: '归属总包合同',
+        type: 'ref',
+        required: true,
+        ref: MAIN_REF,
+      },
+      {
+        name: 'sub_contract_id',
+        label: '归属分包合同',
+        type: 'ref',
+        ref: SUB_REF,
+      },
+      {
+        name: 'file_module',
+        label: '文件模块',
+        type: 'ref',
+        required: true,
+        ref: FILE_MODULE_REF,
+      },
+      {
+        name: 'file_tag',
+        label: '资料类型',
+        type: 'ref',
+        ref: FILE_TAG_REF,
+      },
+      { name: 'record_id', label: '关联业务记录ID', type: 'int', min: 0 },
+      {
+        name: 'orig_filename',
+        label: '原始文件名',
+        type: 'string',
+        required: true,
+        maxLength: 255,
+      },
+      { name: 'size', label: '文件大小(字节)', type: 'int', default: 0, min: 0 },
+      { name: 'file_type', label: '文件类型', type: 'string', default: '', maxLength: 50 },
+      {
+        name: 'file_path',
+        label: '文件存储路径',
+        type: 'string',
+        required: true,
+        maxLength: 500,
+      },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
+    ],
+  },
+];
+
+/** 挂载全部业务模块路由 */
+export function registerBusinessRoutes(app) {
+  for (const config of CONFIGS) {
+    // 文件管理已由专用 /api/files 路由实现（含权限、data_scope、乐观锁与物理文件管理），不再挂载通用 CRUD
+    if (config.moduleKey === 'file') continue;
+    app.use(`/api/${config.moduleKey}`, createCrudRouter(config));
+  }
+}
