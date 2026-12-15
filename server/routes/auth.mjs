@@ -1,8 +1,34 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
+import { MODULES } from '../constants/users.mjs';
 import { query, queryOne } from '../db.mjs';
 
 const router = Router();
+
+/** 读取用户模块权限（管理员默认全部可见/可编辑，其余查 user_permissions） */
+async function loadUserPermissions(user) {
+  if (user.role === 'admin') {
+    return MODULES.map((module) => ({
+      moduleKey: module.key,
+      canView: true,
+      canEdit: true,
+    }));
+  }
+  const rows = await query(
+    'SELECT module_key, can_view, can_edit FROM user_permissions WHERE user_id = ?',
+    [user.id],
+  );
+  const map = new Map(rows.map((row) => [row.module_key, row]));
+  return MODULES.map((module) => {
+    const row = map.get(module.key);
+    const canEdit = Boolean(row?.can_edit);
+    return {
+      moduleKey: module.key,
+      canView: Boolean(row?.can_view) || canEdit,
+      canEdit,
+    };
+  });
+}
 
 /** users 表中可安全下发给前端的字段 */
 const USER_COLUMNS = [
@@ -115,7 +141,11 @@ router.get('/currentUser', async (req, res) => {
       return;
     }
 
-    res.send({ success: true, data: toCurrentUser(user) });
+    const permissions = await loadUserPermissions(user);
+    res.send({
+      success: true,
+      data: { ...toCurrentUser(user), permissions },
+    });
   } catch (error) {
     console.error('[currentUser] failed:', error);
     res.status(500).send({

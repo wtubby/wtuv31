@@ -2,10 +2,34 @@ import { Router } from 'express';
 import { pool, query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import {
+  forbidden,
+  getModulePermissions,
+  isOrgInScope,
+} from '../utils/permissions.mjs';
 
 const router = Router();
 
 router.use(requireAuth);
+
+/** 按账号归属校验模块权限（org -> 组织管理，company -> 单位管理）与数据范围 */
+async function ensureOwnerAccess(req, res, owner, action) {
+  const moduleKey = owner.orgId ? 'org' : 'company';
+  const perms = await getModulePermissions(req.currentUser, moduleKey);
+  const allowed = action === 'view' ? perms.canView : perms.canEdit;
+  if (!allowed) {
+    forbidden(
+      res,
+      `没有「${moduleKey === 'org' ? '组织管理' : '单位管理'}」的${action === 'view' ? '查看' : '编辑'}权限`,
+    );
+    return false;
+  }
+  if (owner.orgId && !isOrgInScope(req.currentUser, owner.orgId)) {
+    forbidden(res, '无权访问该组织的账号数据');
+    return false;
+  }
+  return true;
+}
 
 const ACCOUNT_STATUS = ['active', 'frozen', 'closed'];
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -96,6 +120,7 @@ router.get('/', async (req, res) => {
       fail(res, owner.error);
       return;
     }
+    if (!(await ensureOwnerAccess(req, res, owner, 'view'))) return;
     const column = ownerColumnOf(owner.orgId);
     const ownerId = owner.orgId ?? owner.companyId;
     const rows = await query(
@@ -117,6 +142,7 @@ router.post('/', async (req, res) => {
     fail(res, owner.error);
     return;
   }
+  if (!(await ensureOwnerAccess(req, res, owner, 'edit'))) return;
   const acctName = normalizeText(body.acct_name, {
     required: true,
     maxLength: 200,
@@ -273,6 +299,17 @@ router.put('/:id', async (req, res) => {
     if (!existing) {
       await conn.rollback();
       fail(res, '账号不存在', '404');
+      return;
+    }
+    if (
+      !(await ensureOwnerAccess(
+        req,
+        res,
+        { orgId: existing.org_id, companyId: existing.company_id },
+        'edit',
+      ))
+    ) {
+      await conn.rollback();
       return;
     }
     if (Number(existing.version) !== version) {
@@ -440,6 +477,17 @@ router.delete('/:id', async (req, res) => {
     if (!existing) {
       await conn.rollback();
       fail(res, '账号不存在', '404');
+      return;
+    }
+    if (
+      !(await ensureOwnerAccess(
+        req,
+        res,
+        { orgId: existing.org_id, companyId: existing.company_id },
+        'edit',
+      ))
+    ) {
+      await conn.rollback();
       return;
     }
     if (version !== null && Number(existing.version) !== version) {

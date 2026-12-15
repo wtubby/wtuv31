@@ -57,7 +57,8 @@ npm run build      # frontend: tsc --noEmit && vite build
 
 - 后端保持 `server/` 现有技术栈（Express 5 + mysql2 + `express-session` Cookie `wtu.sid`），不要擅自改造为 TS/Prisma/JWT。
 - 响应约定：HTTP 200 + `{ success: false, data: null, errorCode, errorMessage }` 表示业务错误；未登录返回 HTTP 401（`{ success:false, data:{ isLogin:false }, errorCode:'401', errorMessage }`）。
-- `/api/currentUser` 当前仅返回 `{ name, userid, access }`；`user_permissions` 菜单权限接口（返回权限数组）留待 13 个模块迁移验收后单独立项；前端 `authStore` 已预留 `permissions` / `canAccessModule` 结构。后端 `module_key` 固定为 13 个值：`main / sub / receive / pay / in / out / bond / company / org / user / system / file / log`。
+- `/api/currentUser` 返回 `{ name, userid, access, permissions: [{ moduleKey, canView, canEdit }] }`（管理员全量 true，普通用户取自 `user_permissions`）。后端统一通过 `server/utils/permissions.mjs` 校验模块权限与 `data_scope`；`user`、`system`、`log` 三个模块仅管理员可访问（与前端 `ADMIN_ONLY_MODULE_KEYS` 对齐）。前端 `authStore` 消费权限，`MainLayout` 菜单与 `ModuleGuard` 路由守卫同步过滤。后端 `module_key` 固定为 13 个值：`main / sub / receive / pay / in / out / bond / company / org / user / system / file / log`。
+- 数据范围：`admin` 与 `data_scope='all_orgs'` 不受限；`self_org` 仅能查看/操作 `org_id` 等于本人 `org_id` 的数据（通用 CRUD 的列表过滤、新建/更新/删除校验、合同详情、银行账号、options 下拉均已接入）。
 - 数据变更沿用现有 `version` 乐观锁校验与 `op_logs` 操作日志写入，不绕过现有工具直接改表；改表前先评估并保留 SQL 迁移脚本，不破坏现有 `wtu_v3` 数据。
 - 上传根目录与限制以 `sys_settings`（`upload_root`、`upload_max_size_mb`、`upload_allowed_ext`）为准；附件只允许通过后端 `/api/files` 鉴权读写，禁止静态暴露 `uploads/` 目录。
 

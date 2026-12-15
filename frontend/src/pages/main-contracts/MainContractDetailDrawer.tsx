@@ -26,6 +26,7 @@ import {
   RECEIPT_STATUS,
   SUB_CONTRACT_TYPE,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
 
 export interface MainContractDetailRecord {
   id: number;
@@ -568,6 +569,7 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
 }) => {
   const [activeKey, setActiveKey] = useState('basic');
   const [counts, setCounts] = useState<RelationCounts | null>(null);
+  const { canAccessModule } = useAuth();
   const recordId = record?.id;
 
   useEffect(() => {
@@ -607,55 +609,75 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
             />
           ),
         },
-        {
-          key: 'sub',
-          label: withCount('分包合同', counts?.sub),
-          children: (
-            <RelatedTable
-              contractId={record.id}
-              url="/api/sub"
-              columns={SUB_COLUMNS}
-            />
-          ),
-        },
-        {
-          key: 'receive',
-          label: withCount('收款记录', counts?.receive),
-          children: (
-            <RelatedTable
-              contractId={record.id}
-              url="/api/receive"
-              columns={RECEIVE_COLUMNS}
-            />
-          ),
-        },
-        {
-          key: 'out',
-          label: withCount('销项发票', counts?.out),
-          children: (
-            <RelatedTable
-              contractId={record.id}
-              url="/api/out"
-              columns={OUT_COLUMNS}
-            />
-          ),
-        },
-        {
-          key: 'bond',
-          label: withCount('开具担保', counts?.bond),
-          children: (
-            <RelatedTable
-              contractId={record.id}
-              url="/api/bond"
-              columns={BOND_COLUMNS}
-            />
-          ),
-        },
-        {
-          key: 'file',
-          label: withCount('资料归档', counts?.file),
-          children: <ContractFilesTab contractId={record.id} />,
-        },
+        ...(canAccessModule('sub')
+          ? [
+              {
+                key: 'sub',
+                label: withCount('分包合同', counts?.sub),
+                children: (
+                  <RelatedTable
+                    contractId={record.id}
+                    url="/api/sub"
+                    columns={SUB_COLUMNS}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(canAccessModule('receive')
+          ? [
+              {
+                key: 'receive',
+                label: withCount('收款记录', counts?.receive),
+                children: (
+                  <RelatedTable
+                    contractId={record.id}
+                    url="/api/receive"
+                    columns={RECEIVE_COLUMNS}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(canAccessModule('out')
+          ? [
+              {
+                key: 'out',
+                label: withCount('销项发票', counts?.out),
+                children: (
+                  <RelatedTable
+                    contractId={record.id}
+                    url="/api/out"
+                    columns={OUT_COLUMNS}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(canAccessModule('bond')
+          ? [
+              {
+                key: 'bond',
+                label: withCount('开具担保', counts?.bond),
+                children: (
+                  <RelatedTable
+                    contractId={record.id}
+                    url="/api/bond"
+                    columns={BOND_COLUMNS}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(canAccessModule('file')
+          ? [
+              {
+                key: 'file',
+                label: withCount('资料归档', counts?.file),
+                children: <ContractFilesTab contractId={record.id} />,
+              },
+            ]
+          : []),
         {
           key: 'log',
           label: '操作日志',

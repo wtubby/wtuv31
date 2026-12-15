@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
+import { visibleOrgId } from '../utils/permissions.mjs';
 
 const router = Router();
 
@@ -34,6 +35,7 @@ router.get('/org-accounts/:contractId', async (req, res) => {
     return;
   }
   try {
+    const scope = visibleOrgId(req.currentUser);
     const rows = await query(
       `SELECT ba.id AS value,
               CONCAT(ba.acct_name, ' ', ba.acct_no) AS label,
@@ -41,8 +43,9 @@ router.get('/org-accounts/:contractId', async (req, res) => {
        FROM bank_accounts ba
        JOIN main_contracts mc ON mc.org_id = ba.org_id
        WHERE mc.id = ? AND ba.company_id IS NULL AND ba.status = 'active'
+         ${scope !== null ? 'AND mc.org_id = ?' : ''}
        ORDER BY ba.is_default DESC, ba.id ASC`,
-      [contractId],
+      scope !== null ? [contractId, scope] : [contractId],
     );
     res.send({ success: true, data: rows });
   } catch (error) {
@@ -69,7 +72,28 @@ router.get('/:key', async (req, res) => {
     return;
   }
   try {
-    const rows = await query(sql);
+    const scope = visibleOrgId(req.currentUser);
+    let rows;
+    if (req.params.key === 'main-contracts' && scope !== null) {
+      rows = await query(
+        `SELECT mc.id AS value, mc.contract_name AS label,
+                COALESCE(o.name, mc.org_name) AS org_name,
+                COALESCE(mc.client_name, c.name) AS client_name
+         FROM main_contracts mc
+         LEFT JOIN orgs o ON o.id = mc.org_id
+         LEFT JOIN company c ON c.id = mc.client_id
+         WHERE mc.org_id = ?
+         ORDER BY mc.id DESC`,
+        [scope],
+      );
+    } else if (req.params.key === 'sub-contracts' && scope !== null) {
+      rows = await query(
+        'SELECT id AS value, contract_name AS label FROM sub_contracts WHERE org_id = ? ORDER BY id DESC',
+        [scope],
+      );
+    } else {
+      rows = await query(sql);
+    }
     res.send({ success: true, data: rows });
   } catch (error) {
     console.error(`[options] ${req.params.key} failed:`, error);

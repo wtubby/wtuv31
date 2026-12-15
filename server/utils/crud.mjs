@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { writeOpLog } from './opLog.mjs';
+import {
+  forbidden,
+  isOrgInScope,
+  requireModulePermission,
+  visibleOrgId,
+} from './permissions.mjs';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -258,7 +264,13 @@ function parseId(value) {
  */
 export function createCrudRouter(config) {
   const router = Router();
+  const orgField = config.orgField || null;
   router.use(requireAuth);
+  router.use(
+    requireModulePermission(config.moduleKey, {
+      adminOnly: Boolean(config.adminOnly),
+    }),
+  );
 
   const { selectSql, fromSql } = buildQueryParts(config);
 
@@ -298,6 +310,14 @@ export function createCrudRouter(config) {
         if (raw === undefined || raw === '') continue;
         where.push(`t.\`${field.name}\` = ?`);
         params.push(String(raw));
+      }
+      // 数据范围：self_org 仅能查看本组织数据
+      if (orgField) {
+        const scopeOrgId = visibleOrgId(req.currentUser);
+        if (scopeOrgId !== null) {
+          where.push(`t.\`${orgField}\` = ?`);
+          params.push(scopeOrgId);
+        }
       }
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
       const orderBy = resolveOrderBy(config, req.query);
@@ -393,6 +413,13 @@ export function createCrudRouter(config) {
         values[field.name] = derivedRows[0].v;
       }
 
+      // 数据范围校验：新建记录归属组织必须在当前用户可见范围内
+      if (orgField && !isOrgInScope(req.currentUser, values[orgField])) {
+        await conn.rollback();
+        forbidden(res, '无权操作该组织的数据');
+        return;
+      }
+
       const cols = Object.keys(values);
       const [result] = await conn.query(
         `INSERT INTO \`${config.table}\` (${cols.map((c) => `\`${c}\``).join(', ')}, \`version\`, \`creator_id\`, \`created_at\`, \`updated_at\`) VALUES (${cols.map(() => '?').join(', ')}, 0, ?, NOW(), NOW())`,
@@ -454,6 +481,11 @@ export function createCrudRouter(config) {
       if (!existing) {
         await conn.rollback();
         fail(res, '记录不存在', '404');
+        return;
+      }
+      if (orgField && !isOrgInScope(req.currentUser, existing[orgField])) {
+        await conn.rollback();
+        forbidden(res, '无权操作该组织的数据');
         return;
       }
       if (Number(existing.version) !== version) {
@@ -554,6 +586,7 @@ export function createCrudRouter(config) {
           }
           targetValue = derivedRows[0].v;
         }
+        merged[field.name] = targetValue;
         if (
           String(existing[field.name] ?? '') !== String(targetValue ?? '')
         ) {
@@ -563,6 +596,17 @@ export function createCrudRouter(config) {
             before: existing[field.name] ?? null,
             after: targetValue,
           };
+        }
+      }
+
+      if (orgField) {
+        const nextOrgId = hasOwn(merged, orgField)
+          ? merged[orgField]
+          : existing[orgField];
+        if (!isOrgInScope(req.currentUser, nextOrgId)) {
+          await conn.rollback();
+          forbidden(res, '无权将数据变更到其他组织');
+          return;
         }
       }
 
@@ -639,6 +683,11 @@ export function createCrudRouter(config) {
       if (!existing) {
         await conn.rollback();
         fail(res, '记录不存在', '404');
+        return;
+      }
+      if (orgField && !isOrgInScope(req.currentUser, existing[orgField])) {
+        await conn.rollback();
+        forbidden(res, '无权操作该组织的数据');
         return;
       }
 

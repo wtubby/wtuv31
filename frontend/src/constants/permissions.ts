@@ -19,8 +19,31 @@ export type ModuleKey = (typeof MODULES)[number]['key'];
 
 export const MODULE_KEYS: string[] = MODULES.map((item) => item.key);
 
+/** 仅管理员可访问的模块（与后端 adminOnly 保持一致） */
+export const ADMIN_ONLY_MODULE_KEYS = ['user', 'system', 'log'] as const;
+const ADMIN_ONLY_MODULE_SET = new Set<string>(ADMIN_ONLY_MODULE_KEYS);
+
 export interface ModulePermission {
   moduleKey: string;
   canView: boolean;
   canEdit: boolean;
+}
+
+export interface ModuleAccessContext {
+  role: string | null | undefined;
+  permissions: ModulePermission[] | null | undefined;
+}
+
+/** 判断当前用户是否能访问指定业务模块 */
+export function resolveModuleAccess(
+  ctx: ModuleAccessContext,
+  moduleKey: string,
+): boolean {
+  if (!ctx.role) return false;
+  if (ctx.role === 'admin') return true;
+  if (ADMIN_ONLY_MODULE_SET.has(moduleKey)) return false;
+  if (!ctx.permissions) return false;
+  return ctx.permissions.some(
+    (item) => item.moduleKey === moduleKey && (item.canView || item.canEdit),
+  );
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { lazy } from 'react';
 import {
   createBrowserRouter,
@@ -5,6 +6,7 @@ import {
   Outlet,
   useLocation,
 } from 'react-router-dom';
+import { HomeRedirect, ModuleGuard } from '@/components/ModuleGuard';
 import PageLoading from '@/components/PageLoading';
 import MainLayout from '@/layouts/MainLayout';
 import NotFoundPage from '@/pages/exception/404';
@@ -46,6 +48,10 @@ const RequireAuth = () => {
   return <Outlet />;
 };
 
+const guarded = (moduleKey: string, element: ReactNode) => (
+  <ModuleGuard moduleKey={moduleKey}>{element}</ModuleGuard>
+);
+
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   {
@@ -54,20 +60,20 @@ const router = createBrowserRouter([
       {
         element: <MainLayout />,
         children: [
-          { path: '/', element: <Navigate to="/main" replace /> },
-          { path: '/main', element: <MainContractPage /> },
-          { path: '/sub', element: <SubContractPage /> },
-          { path: '/receive', element: <ReceiptPage /> },
-          { path: '/pay', element: <PaymentPage /> },
-          { path: '/in', element: <InvoiceInPage /> },
-          { path: '/out', element: <InvoiceOutPage /> },
-          { path: '/bond', element: <BondPage /> },
-          { path: '/company', element: <CompanyPage /> },
-          { path: '/org', element: <OrgPage /> },
-          { path: '/users', element: <UsersPage /> },
-          { path: '/system', element: <SystemPage /> },
-          { path: '/file', element: <FilePage /> },
-          { path: '/log', element: <LogPage /> },
+          { path: '/', element: <HomeRedirect /> },
+          { path: '/main', element: guarded('main', <MainContractPage />) },
+          { path: '/sub', element: guarded('sub', <SubContractPage />) },
+          { path: '/receive', element: guarded('receive', <ReceiptPage />) },
+          { path: '/pay', element: guarded('pay', <PaymentPage />) },
+          { path: '/in', element: guarded('in', <InvoiceInPage />) },
+          { path: '/out', element: guarded('out', <InvoiceOutPage />) },
+          { path: '/bond', element: guarded('bond', <BondPage />) },
+          { path: '/company', element: guarded('company', <CompanyPage />) },
+          { path: '/org', element: guarded('org', <OrgPage />) },
+          { path: '/users', element: guarded('user', <UsersPage />) },
+          { path: '/system', element: guarded('system', <SystemPage />) },
+          { path: '/file', element: guarded('file', <FilePage />) },
+          { path: '/log', element: guarded('log', <LogPage />) },
         ],
       },
     ],

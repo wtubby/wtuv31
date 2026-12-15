@@ -1,3 +1,4 @@
+import type { ModulePermission } from '@/constants/permissions';
 import { request } from './request';
 
 export interface LoginParams {
@@ -20,6 +21,8 @@ export interface CurrentUser {
   title?: string;
   email?: string;
   avatar?: string;
+  /** 当前用户各业务模块权限（后端 /api/currentUser 下发） */
+  permissions?: ModulePermission[];
   [key: string]: unknown;
 }
 

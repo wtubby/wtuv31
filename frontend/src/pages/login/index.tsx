@@ -21,7 +21,7 @@ const LoginPage: FC = () => {
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const redirectParam = new URLSearchParams(location.search).get('redirect');
-  const redirectUrl = getSafeRedirectUrl(redirectParam, '/main');
+  const redirectUrl = getSafeRedirectUrl(redirectParam, '/');
 
   useEffect(() => {
     if (initialized && !loading && user) {

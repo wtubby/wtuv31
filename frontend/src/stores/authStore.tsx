@@ -11,6 +11,7 @@ import {
 import type { CurrentUser } from '@/api/auth';
 import { logoutAccount, queryCurrentUser } from '@/api/auth';
 import type { ModulePermission } from '@/constants/permissions';
+import { resolveModuleAccess } from '@/constants/permissions';
 
 interface AuthContextValue {
   user: CurrentUser | null;
@@ -31,7 +32,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
-  const [permissions] = useState<ModulePermission[] | null>(null);
+  const [permissions, setPermissions] = useState<ModulePermission[] | null>(
+    null,
+  );
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -48,11 +51,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const nextUser = res.data ?? null;
       if (mountedRef.current) {
         setUser(nextUser);
+        setPermissions(nextUser?.permissions ?? []);
       }
       return nextUser;
     } catch {
       if (mountedRef.current) {
         setUser(null);
+        setPermissions(null);
       }
       return null;
     } finally {
@@ -70,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleUnauthorized = () => {
       setUser(null);
+      setPermissions(null);
     };
     window.addEventListener('wtu:unauthorized', handleUnauthorized);
     return () => {
@@ -84,20 +90,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 本地登录态仍需清理
     }
     setUser(null);
+    setPermissions(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(() => {
     const role = user?.access ?? null;
     const canAdmin = role === 'admin';
-    const canAccessModule = (moduleKey: string) => {
-      if (!user) return false;
-      if (canAdmin) return true;
-      // 后端尚未下发权限数组时保持旧版行为：全部可见
-      if (permissions === null) return true;
-      return permissions.some(
-        (item) => item.moduleKey === moduleKey && item.canView,
-      );
-    };
+    const canAccessModule = (moduleKey: string) =>
+      resolveModuleAccess({ role, permissions }, moduleKey);
     return {
       user,
       role,

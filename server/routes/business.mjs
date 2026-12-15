@@ -684,6 +684,7 @@ const CONFIGS = [
   {
     moduleKey: 'system',
     title: '系统设置',
+    adminOnly: true,
     table: 'sys_settings',
     labelField: 'setting_key',
     keywordColumns: ['t.setting_key', 't.label'],
