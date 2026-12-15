@@ -1,0 +1,123 @@
+import type { ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { CurrentUser } from '@/api/auth';
+import { logoutAccount, queryCurrentUser } from '@/api/auth';
+import type { ModulePermission } from '@/constants/permissions';
+
+interface AuthContextValue {
+  user: CurrentUser | null;
+  role: string | null;
+  loading: boolean;
+  initialized: boolean;
+  canAdmin: boolean;
+  /** 预留：后端尚未返回权限数组时保持 null，菜单默认全部可见（与旧版行为一致） */
+  permissions: ModulePermission[] | null;
+  refreshUser: () => Promise<CurrentUser | null>;
+  logout: () => Promise<void>;
+  canAccessModule: (moduleKey: string) => boolean;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [initialized, setInitialized] = useState(false);
+  const [permissions] = useState<ModulePermission[] | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await queryCurrentUser();
+      const nextUser = res.data ?? null;
+      if (mountedRef.current) {
+        setUser(nextUser);
+      }
+      return nextUser;
+    } catch {
+      if (mountedRef.current) {
+        setUser(null);
+      }
+      return null;
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+        setInitialized(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshUser();
+  }, [refreshUser]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+    };
+    window.addEventListener('wtu:unauthorized', handleUnauthorized);
+    return () => {
+      window.removeEventListener('wtu:unauthorized', handleUnauthorized);
+    };
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutAccount();
+    } catch {
+      // 本地登录态仍需清理
+    }
+    setUser(null);
+  }, []);
+
+  const value = useMemo<AuthContextValue>(() => {
+    const role = user?.access ?? null;
+    const canAdmin = role === 'admin';
+    const canAccessModule = (moduleKey: string) => {
+      if (!user) return false;
+      if (canAdmin) return true;
+      // 后端尚未下发权限数组时保持旧版行为：全部可见
+      if (permissions === null) return true;
+      return permissions.some(
+        (item) => item.moduleKey === moduleKey && item.canView,
+      );
+    };
+    return {
+      user,
+      role,
+      loading,
+      initialized,
+      canAdmin,
+      permissions,
+      refreshUser,
+      logout,
+      canAccessModule,
+    };
+  }, [user, loading, initialized, permissions, refreshUser, logout]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth 必须在 AuthProvider 内使用');
+  }
+  return context;
+}

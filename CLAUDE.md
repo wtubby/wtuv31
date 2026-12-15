@@ -1,130 +1,69 @@
-# CLAUDE.md
+# WTU 工程财务管理系统 — AI 开发规范
 
-## Project
+## 1. 项目结构与常用命令
 
-Ant Design Pro — React enterprise boilerplate on Umi Max v4, antd v6, ProComponents v3.
+- `frontend/`：Vite + React 19 + TypeScript + React Router + Axios + antd 6 前端工程（原 Umi Max 前端已完整迁移至此）
+- `server/`：现有 Express 5 + mysql2 + express-session 后端（`.mjs`），连接本地 MySQL `wtu_v3`；**保留 `server/` 目录名，不改名为 `backend/`**
+- `scripts/`：数据库辅助脚本（如 `seed-upload-settings.mjs`）
+- `docs/plans/vite-frontend-migration-plan.md`：本次前端迁移方案与决策记录
+- 根 `package.json` 仅保留后端运行依赖、工具链（Biome / commitlint / husky / lint-staged / concurrently）与转发脚本
 
-## Commands
+常用命令（根目录执行）：
 
-`npm start` (dev+mock), `npm run dev` (no mock), `npm run build` (utoopack), `npm run lint` (Biome+tsc), `npm run test` (Jest), `npx antd lint ./src` (antd-specific checks).
-
-Other: `npm run openapi` (regenerate `src/services/`), `npm run simple` (**irreversible** — commit first), `npm run biome` (auto-fix), `npm run tsc` (type-check only).
-
-## Critical Rules
-
-- **Never edit `src/services/ant-design-pro/`** — auto-generated, regenerate with `npm run openapi`
-- **Biome only** — no ESLint, no Prettier. Both `npm run lint` and `npx antd lint ./src` must pass before commit
-- **Always `npx antd info <Component>` before writing antd code** — don't guess APIs from memory
-- **`npm run simple` is irreversible** — always commit/branch first
-- **Conventional commits** required (commitlint enforced)
-- **TypeScript strict** · **Node ≥ 22** · **`package-lock.json`** (not yarn/pnpm)
-- **`.umi` dir is auto-generated** — delete `src/.umi` and restart if dev server acts up
-
-## Architecture Essentials
-
-**Config**: `config/config.ts` (defineConfig), `config/routes.ts` (declarative routes). Route `name` → `menu.xxx` i18n key; `access` field gates visibility.
-
-**Convention files** (`src/`): `app.tsx` (runtime config + `getInitialState`), `access.ts` (permissions), `global.tsx` (side effects), `loading.tsx`, `typings.d.ts`.
-
-**Auth**: `getInitialState()` → `GET /api/currentUser`; 401 → redirect login. `access.ts`: `canAdmin = currentUser.access === 'admin'`. Mock creds: `admin`/`ant.design` or `user`/`ant.design`.
-
-**State**: `useModel('filename')` for global hooks (`src/models/`). `useModel('@@initialState')` for currentUser/settings. ProTable `request` prop for most data loading. `@tanstack/react-query` for complex server state.
-
-**Styling priority**: Tailwind CSS v4 (layout) → antd-style v4 / `createStyles` (theme tokens) → CSS Modules → Less (legacy only).
-
-**Request**: built-in `request` from `@umijs/max`, configured in `src/requestErrorConfig.ts`. Per-page `service.ts` for non-generated APIs.
-
-**i18n**: 8 locales in `src/locales/`. `useIntl().formatMessage({ id, defaultMessage })`.
-
-**Mock**: `mock/` (global) + `src/pages/**/_mock.ts` (co-located). Express-style handlers.
-
-**Cloudflare Worker**: `cloudflare-worker/` — separate Hono app, own `package.json`, not an npm workspace.
-
-## AI Skills
-
-This project ships with two built-in Claude Code Skills (`.claude/skills/`). If you already have these skills in your project, no installation is needed — just run them directly. To update to the latest skill definitions, run `npx skills add ant-design/ant-design-pro`.
-
-### `/pro-upgrade` — Project Upgrade
-
-Run `/pro-upgrade` in Claude Code to auto-upgrade the project to the latest Ant Design Pro version. It diffs the latest template against this project and merges framework changes while preserving business code. Works for any version gap (v5→v6, v6.x→latest, etc.).
-
-### `/antd` — Ant Design CLI
-
-Run `/antd` in Claude Code for any antd-related work. It provides access to `@ant-design/cli` with offline metadata for antd v3/v4/v5/v6. Key commands:
-
-- `npx antd info <Component>` — look up props/API before writing code (mandatory)
-- `npx antd lint ./src` — check for deprecated or problematic usage (must pass before commit)
-- `npx antd demo <Component> <demo>` — get working code examples
-- `npx antd migrate <from> <to>` — migration checklist between major versions
-
-## Page Co-location
-
-Each page dir: `index.tsx`, optional `service.ts`, `_mock.ts`, `data.d.ts`, style files. Keep page-specific code with the page.
-
-# CLAUDE.md
-
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
-
-**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
-
-## 1. Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
+```bash
+npm run server     # 启动后端 API（端口 3050）
+npm run dev        # 启动前端 Vite dev server（端口 8051，代理 /api -> 3050）
+npm run dev:all    # 同时启动后端与前端
+npm run tsc        # frontend: npx tsc --noEmit
+npm run test       # frontend: vitest run
+npm run lint       # frontend tsc + antd lint frontend/src
+npm run build      # frontend: tsc --noEmit && vite build
 ```
 
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+## 2. Ant Design 开发规范（强制）
 
----
+写任何 antd 相关代码前，必须用官方 `@ant-design/cli` 查询，不要凭记忆写 API/组件用法。本机已全局安装（`antd` 直接可用，6.7.3）；项目内不再单独依赖，优先使用 `antd` 命令：
 
-**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+- 写组件前查询：`antd info <Component> --lang zh`（Props/类型/默认值/废弃状态）
+- 取可运行示例：`antd demo <Component> <demo> --format json`
+- 查完整文档：`antd doc <Component> --lang zh`
+- 查语义化样式 / 设计 Token：`antd semantic <Component>`、`antd token <Component>`
+- 选组件：`antd list --lang zh`
+- 改完 antd 代码后检查：`antd lint ./src`（在 `frontend/` 下执行，或 `npx antd lint frontend/src`），必须处理 deprecated / usage / a11y / performance 告警
+- 项目配置诊断：`antd doctor`
 
----
+组件与写法一律遵循官方规范，禁止使用已废弃组件/Props（如 antd v6 中 `List` 已废弃应改用 `Listy`；静态 `message.xxx` / `Modal.xxx` 应改用 `App.useApp()`）。完整命令说明见 `.claude/skills/antd/SKILL.md`；MCP 配置见 `.mcp.json`。
+
+## 3. 前端强约束
+
+1. **纯 antd 6 视觉体系**：使用 `antd@6` 官方组件与 `Space`/`Flex`/`Row`/`Col` 布局；禁止手写自定义 CSS/样式文件（不引入 Tailwind/Less），禁止自研弹窗/进度条/Toast；统一通过 `ConfigProvider`（zhCN、`variant="filled"`、设计 Token）控制主题。
+2. **禁用 v4/v5 废弃属性**：禁止 `visible`、`bordered`、`dropdownClassName` 等旧属性，必须使用 `open`、`variant`、`classNames`（以 `antd info` / `antd lint` 结果为准）。
+3. **禁止 Umi 残留**：新代码不得出现 `@umijs/max`、`@@/` 虚拟模块、`useModel('@@initialState')`、`from 'umi'`、Umi 约定式路由/配置。
+4. **请求统一**：所有接口走 `frontend/src/api/request.ts`（Axios 实例，保持 `{ success, data, errorCode, errorMessage }` 契约、业务错误统一提示、HTTP 401 广播 `wtu:unauthorized`）。不要新建第二套请求库；上传/预览/下载沿用 `api/files.ts` 的 fetch + Cookie 方式。
+5. **路由与菜单**：路由集中在 `frontend/src/router/routes.tsx`（React Router，页面懒加载）；**URL 保持旧短路径**（`/main`、`/sub`、`/receive`、`/pay`、`/in`、`/out`、`/bond`、`/company`、`/org`、`/users`、`/system`、`/file`、`/log`）；页面目录用清晰英文业务名；菜单与 `module_key` 维护在 `constants/menu.ts`、`constants/permissions.ts`。
+6. **状态管理**：仅用 React Context（`stores/authStore.tsx` 的 `AuthProvider` + `useAuth`），不引入 `zustand`、`@tanstack/react-query`。
+7. **登录页与主布局**：均使用纯 antd 6 实现（登录页 antd `Form`；`layouts/MainLayout.tsx` 为 antd 6 原生 `Layout` + `Menu`）。保持唯一默认亮色主题，不恢复暗色主题、`SettingDrawer`、注册页、模板个人中心等已删除能力。
+8. **ProComponents 使用边界（重要）**：
+   - 运行时组件**仅允许**在 `frontend/src/components/CrudPage` 内使用 `ProTable` + `PageContainer`；
+   - 其他文件（13 个业务页面）只允许 `import type { ProColumns } from '@ant-design/pro-components'`（类型导入），不得直接 import Pro 运行时组件；
+   - 禁止使用 `ProForm*`、`LoginForm`、`ProLayout`、`SettingDrawer`；
+   - `@ant-design/pro-components` 版本必须精确锁定为 `"3.1.14-7"`（package.json 中不得写 `^`）；升级前需全量人工验收；
+   - 修改 `CrudPage` 内 ProComponents 用法前，先查 `frontend/node_modules/@ant-design/pro-components/es/**/*.d.ts` 或官方文档，避免凭记忆写 API。
+9. **枚举统一**：所有业务状态使用 `wtu_v3` 英文枚举值，中文标签与 Tag 颜色统一从 `frontend/src/constants/enums.ts` 读取，禁止在页面中重复定义状态字典。
+10. **金额与聚合**：金额计算禁止使用 JS 原生 `+ - * /`，统一使用 `decimal.js`；列表统计禁止多个子表同时 `LEFT JOIN` 防止笛卡尔积。
+11. **验证**：每次修改代码后必须在 `frontend/` 执行 `npx tsc --noEmit` 验证零报错；改 antd 代码后执行 `npx antd lint ./src`；涉及 `CrudPage` / `request.ts` 时运行 `npx vitest run`。
+
+## 4. 后端与数据约定
+
+- 后端保持 `server/` 现有技术栈（Express 5 + mysql2 + `express-session` Cookie `wtu.sid`），不要擅自改造为 TS/Prisma/JWT。
+- 响应约定：HTTP 200 + `{ success: false, data: null, errorCode, errorMessage }` 表示业务错误；未登录返回 HTTP 401（`{ success:false, data:{ isLogin:false }, errorCode:'401', errorMessage }`）。
+- `/api/currentUser` 当前仅返回 `{ name, userid, access }`；`user_permissions` 菜单权限接口（返回权限数组）留待 13 个模块迁移验收后单独立项；前端 `authStore` 已预留 `permissions` / `canAccessModule` 结构。后端 `module_key` 固定为 13 个值：`main / sub / receive / pay / in / out / bond / company / org / user / system / file / log`。
+- 数据变更沿用现有 `version` 乐观锁校验与 `op_logs` 操作日志写入，不绕过现有工具直接改表；改表前先评估并保留 SQL 迁移脚本，不破坏现有 `wtu_v3` 数据。
+- 上传根目录与限制以 `sys_settings`（`upload_root`、`upload_max_size_mb`、`upload_allowed_ext`）为准；附件只允许通过后端 `/api/files` 鉴权接口读写，禁止静态暴露 `uploads/` 目录。
+
+## 5. 提交与工具链
+
+- 包管理使用 `npm`（保留 lock 文件）；Node ≥ 22。
+- Biome 作为格式化/静态检查工具（`npm run biome` / `npm run biome:lint`），不要引入 ESLint / Prettier。
+- 提交信息遵循 Conventional Commits（commitlint + husky 钩子）；不启用 husky 时不视为规范豁免。
+- `frontend/dist` 为构建产物，禁止手改或提交。

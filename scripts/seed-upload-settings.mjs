@@ -11,9 +11,33 @@ const conn = await mysql.createConnection({
 });
 
 const rows = [
-  ['upload_root', 'uploads', 'string', '文件存储根目录', '上传文件的物理根目录（相对项目根目录或绝对路径），file_path 存相对该目录的路径', 0, 40],
-  ['upload_max_size_mb', '100', 'number', '单文件大小上限(MB)', '单个上传文件允许的最大体积，默认 100MB', 0, 50],
-  ['upload_allowed_ext', 'pdf,jpg,jpeg,png,webp,xls,xlsx,doc,docx,zip', 'string', '允许上传的文件后缀', '逗号分隔的白名单后缀（不含点）', 0, 60],
+  [
+    'upload_root',
+    'uploads',
+    'string',
+    '文件存储根目录',
+    '上传文件的物理根目录（相对项目根目录或绝对路径），file_path 存相对该目录的路径',
+    0,
+    40,
+  ],
+  [
+    'upload_max_size_mb',
+    '100',
+    'number',
+    '单文件大小上限(MB)',
+    '单个上传文件允许的最大体积，默认 100MB',
+    0,
+    50,
+  ],
+  [
+    'upload_allowed_ext',
+    'pdf,jpg,jpeg,png,webp,xls,xlsx,doc,docx,zip',
+    'string',
+    '允许上传的文件后缀',
+    '逗号分隔的白名单后缀（不含点）',
+    0,
+    60,
+  ],
 ];
 
 for (const r of rows) {

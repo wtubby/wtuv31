@@ -1,0 +1,217 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { App as AntdApp, ConfigProvider } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CrudFieldConfig } from './index';
+import CrudPage from './index';
+
+const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
+
+vi.mock('@/api/request', () => ({
+  request: requestMock,
+}));
+
+interface Row {
+  id: number;
+  version: number;
+  contract_name: string;
+  contract_amt: string;
+  [key: string]: unknown;
+}
+
+const fields: CrudFieldConfig[] = [
+  {
+    name: 'contract_name',
+    label: '合同名称',
+    type: 'text',
+    required: true,
+    span: 24,
+  },
+  {
+    name: 'contract_amt',
+    label: '合同金额',
+    type: 'decimal',
+    required: true,
+  },
+];
+
+const columns = [
+  { title: '合同名称', dataIndex: 'contract_name', search: false },
+  { title: '合同金额', dataIndex: 'contract_amt', search: false },
+];
+
+function renderPage() {
+  return render(
+    <ConfigProvider>
+      <AntdApp>
+        <CrudPage<Row>
+          title="总包合同"
+          apiBase="/api/main"
+          columns={columns}
+          fields={fields}
+        />
+      </AntdApp>
+    </ConfigProvider>,
+  );
+}
+
+describe('CrudPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    if (!('ResizeObserver' in globalThis)) {
+      class ResizeObserverStub {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        writable: true,
+        value: ResizeObserverStub,
+      });
+    }
+
+    requestMock.mockImplementation(
+      async (
+        url: string,
+        options?: { method?: string; data?: Record<string, unknown> },
+      ) => {
+        const method = options?.method ?? 'GET';
+        if (url === '/api/main' && method === 'GET') {
+          return {
+            success: true,
+            data: [
+              {
+                id: 1,
+                version: 3,
+                contract_name: '测试总包合同',
+                contract_amt: '100.00',
+              },
+            ],
+            total: 1,
+          };
+        }
+        if (url === '/api/main' && method === 'POST') {
+          return {
+            success: true,
+            data: { id: 2, version: 0, ...(options?.data ?? {}) },
+          };
+        }
+        if (url === '/api/main/1' && method === 'PUT') {
+          return {
+            success: true,
+            data: { id: 1, version: 4, ...(options?.data ?? {}) },
+          };
+        }
+        if (url.startsWith('/api/main/1') && method === 'DELETE') {
+          return { success: true, data: {} };
+        }
+        return { success: true, data: [] };
+      },
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('加载列表时携带分页参数并渲染数据', async () => {
+    renderPage();
+
+    expect(await screen.findByText('测试总包合同')).toBeTruthy();
+    const listCall = requestMock.mock.calls.find(
+      ([url, options]) =>
+        url === '/api/main' && (options?.method ?? 'GET') === 'GET',
+    );
+    expect(listCall).toBeTruthy();
+    expect(listCall?.[1]?.params).toEqual(
+      expect.objectContaining({
+        current: expect.any(Number),
+        pageSize: expect.any(Number),
+      }),
+    );
+  });
+
+  it('新建时校验必填并按字段类型转换提交负载', async () => {
+    renderPage();
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByRole('button', { name: /新建总包合同/ }));
+    const nameInput = await screen.findByLabelText('合同名称');
+    const amountInput = screen.getByLabelText('合同金额');
+
+    fireEvent.change(nameInput, { target: { value: '新建合同' } });
+    fireEvent.change(amountInput, { target: { value: '250.5' } });
+    fireEvent.click(screen.getByRole('button', { name: '保 存' }));
+
+    await waitFor(() => {
+      expect(requestMock).toHaveBeenCalledWith(
+        '/api/main',
+        expect.objectContaining({
+          method: 'POST',
+          data: { contract_name: '新建合同', contract_amt: 250.5 },
+        }),
+      );
+    });
+  });
+
+  it('编辑提交时携带乐观锁 version', async () => {
+    renderPage();
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    const nameInput = await screen.findByLabelText('合同名称');
+    expect((nameInput as HTMLInputElement).value).toBe('测试总包合同');
+    fireEvent.change(nameInput, { target: { value: '修改后的合同' } });
+    fireEvent.click(screen.getByRole('button', { name: '保 存' }));
+
+    await waitFor(() => {
+      expect(requestMock).toHaveBeenCalledWith(
+        '/api/main/1',
+        expect.objectContaining({
+          method: 'PUT',
+          data: {
+            contract_name: '修改后的合同',
+            contract_amt: 100,
+            version: 3,
+          },
+        }),
+      );
+    });
+  });
+
+  it('删除时先弹确认并携带 version 参数', async () => {
+    renderPage();
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '删 除' }));
+
+    await waitFor(() => {
+      expect(requestMock).toHaveBeenCalledWith(
+        '/api/main/1',
+        expect.objectContaining({
+          method: 'DELETE',
+          params: { version: 3 },
+        }),
+      );
+    });
+  });
+});

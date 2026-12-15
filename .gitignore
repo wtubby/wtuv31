@@ -62,3 +62,6 @@ e2e-out
 # 本地数据库凭据
 .env
 .env.local
+
+# Vite 前端构建产物
+/frontend/dist

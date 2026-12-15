@@ -1,29 +1,14 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "css": {
-    "parser": {
-      "tailwindDirectives": true
-    }
-  },
   "files": {
     "ignoreUnknown": true,
     "includes": [
-      "**/*",
-      "!**/.umi",
-      "!**/.umi-production",
-      "!**/.umi-test",
-      "!**/.umi-test-production",
-      "!**/src/services",
-      "!**/mock",
+      "frontend/src/**/*",
+      "scripts/**/*",
       "!**/dist",
-      "!**/server",
-      "!**/public",
-      "!**/coverage",
       "!**/node_modules",
-      "!biome.json",
-      "!tailwind.css",
-      "!package-lock.json",
-      "!**/.worktrees"
+      "!**/package-lock.json",
+      "!biome.json"
     ]
   },
   "formatter": {
@@ -35,8 +20,7 @@
     "rules": {
       "preset": "recommended",
       "suspicious": {
-        "noExplicitAny": "off",
-        "noUnknownAtRules": "off"
+        "noExplicitAny": "off"
       },
       "correctness": {
         "useUniqueElementIds": "off",
