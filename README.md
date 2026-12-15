@@ -9,15 +9,14 @@ frontend/                 Vite 前端工程（原 Umi Max 前端已迁移到此�
   src/
     api/                  Axios 封装与接口模块（request/auth/users/files/bankAccounts）
     constants/            枚举中文标签与 Tag 颜色（enums.ts）、module_key（permissions.ts）、菜单（menu.ts）
-    components/           CrudPage（唯一使用 ProTable + PageContainer 的组件）、资料面板、账号抽屉等
+    components/           CrudPage（唯一使用 ProTable 的组件）、资料面板、账号抽屉等
     layouts/              MainLayout（antd 6 原生 Layout + Menu）
     router/               React Router 路由表（URL 保持旧短路径）
-    stores/               AuthProvider（用户/角色/预留 permissions）
+    stores/               AuthProvider（用户/角色/模块权限）
     pages/                13 个业务模块 + 登录 + 404
 server/                   现有 Express API 服务（.mjs + mysql2 + express-session，连接本地 MySQL wtu_v3）
 scripts/                  数据库辅助脚本（如 seed-upload-settings.mjs、sql/ 设置项脚本）
 docs/                     方案文档（plans/vite-frontend-migration-plan.md 等）
-deploy/                   生产部署模板（docker-compose.yml、nginx.conf、backend.Dockerfile）
 uploads/                  本地上传文件目录（已 gitignore，由后端 upload_root 设置决定）
 ```
 
@@ -49,10 +48,7 @@ npm run build      # frontend: tsc --noEmit && vite build
 - 后端通过 `server/utils/permissions.mjs` 统一校验：业务 CRUD 按 `user_permissions` 区分查看/编辑，按 `users.data_scope`（`self_org` / `all_orgs`）限制组织数据；`user`、`system`、`log` 模块仅管理员可访问
 - 前端 `authStore` 消费权限，`MainLayout` 菜单与 `ModuleGuard` 路由守卫同步过滤，无权限访问返回 403
 
-## 生产部署（模板）
+## 生产部署
 
-1. 构建前端：`npm --prefix frontend run build`（生成 `frontend/dist`）
-2. 准备 MySQL 初始化 SQL（放到 `deploy/sql/` 并取消 compose 中对应挂载注释，初始化数据来自 `wtu_v3`）
-3. 传入 `DB_USER` / `DB_PASSWORD` / `SESSION_SECRET` / `MYSQL_ROOT_PASSWORD` 等环境变量后执行：
-   `docker compose -f deploy/docker-compose.yml up -d --build`
-4. Nginx 静态托管 `frontend/dist`、`/api` 反代到 `backend:3050`，上传附件走 `/app/uploads` 卷且不对外静态暴露
+Docker 相关编排（`docker-compose.yml`、`nginx.conf`、`backend.Dockerfile`）暂不维护，待确定生产构建方式后再补充。
+

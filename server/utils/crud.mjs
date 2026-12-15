@@ -213,9 +213,26 @@ function buildQueryParts(config) {
   for (const column of config.extraColumns ?? []) {
     extraCols.push(`${column.expr} AS \`${column.alias}\``);
   }
+  // 自动计算字段（如合同状态）：先以临时别名返回，查询后覆盖同名列
+  for (const computed of config.computedFields ?? []) {
+    extraCols.push(`(${computed.expr}) AS \`__computed_${computed.name}\``);
+  }
   const selectSql = `SELECT t.*${extraCols.length ? `, ${extraCols.join(', ')}` : ''} FROM \`${config.table}\` t ${joins}`;
   const fromSql = `FROM \`${config.table}\` t ${joins}`;
   return { selectSql, fromSql };
+}
+
+/** 用查询返回的临时计算列覆盖记录上的同名字段 */
+function applyComputedFields(config, row) {
+  if (!row) return row;
+  for (const computed of config.computedFields ?? []) {
+    const tempKey = `__computed_${computed.name}`;
+    if (hasOwn(row, tempKey)) {
+      row[computed.name] = row[tempKey];
+      delete row[tempKey];
+    }
+  }
+  return row;
 }
 
 /** 列表排序：仅允许按配置字段排序，空值始终排在最后 */
@@ -244,7 +261,7 @@ async function fetchRowById(conn, config, id) {
   const [rows] = await conn.query(`${selectSql} WHERE t.id = ? LIMIT 1`, [
     id,
   ]);
-  return rows[0] ?? null;
+  return applyComputedFields(config, rows[0] ?? null);
 }
 
 function parseId(value) {
@@ -273,6 +290,9 @@ export function createCrudRouter(config) {
   );
 
   const { selectSql, fromSql } = buildQueryParts(config);
+  const computedExprMap = new Map(
+    (config.computedFields ?? []).map((item) => [item.name, item.expr]),
+  );
 
   /** 列表 GET / */
   router.get('/', async (req, res) => {
@@ -308,8 +328,21 @@ export function createCrudRouter(config) {
         }
         const raw = req.query[field.name];
         if (raw === undefined || raw === '') continue;
-        where.push(`t.\`${field.name}\` = ?`);
+        const computedExpr = computedExprMap.get(field.name);
+        if (computedExpr) {
+          where.push(`(${computedExpr}) = ?`);
+        } else {
+          where.push(`t.\`${field.name}\` = ?`);
+        }
         params.push(String(raw));
+      }
+      // 额外过滤条件：由配置函数根据查询参数生成组合条件（如按关联方向筛选）
+      if (typeof config.extraWhere === 'function') {
+        const extra = config.extraWhere(req);
+        if (extra) {
+          for (const clause of extra.clauses ?? []) where.push(clause);
+          params.push(...(extra.params ?? []));
+        }
       }
       // 数据范围：self_org 仅能查看本组织数据
       if (orgField) {
@@ -330,6 +363,9 @@ export function createCrudRouter(config) {
         `${selectSql} ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
         [...params, pageSize, (current - 1) * pageSize],
       );
+      for (const row of rows) {
+        applyComputedFields(config, row);
+      }
 
       res.send({
         success: true,
@@ -347,7 +383,7 @@ export function createCrudRouter(config) {
     const body = req.body ?? {};
     const values = {};
     for (const field of config.fields) {
-      if (field.derived) continue;
+      if (field.derived || field.computed) continue;
       const result = normalizeFieldValue(
         field,
         hasOwn(body, field.name) ? body[field.name] : undefined,
@@ -363,7 +399,7 @@ export function createCrudRouter(config) {
     try {
       await conn.beginTransaction();
       for (const field of config.fields) {
-        if (field.derived) continue;
+        if (field.derived || field.computed) continue;
         if (field.type === 'ref' && values[field.name] !== null) {
           const row = await findRef(conn, field.ref, values[field.name]);
           if (!row) {
@@ -500,7 +536,7 @@ export function createCrudRouter(config) {
       const merged = {};
 
       for (const field of config.fields) {
-        if (field.derived) continue;
+        if (field.derived || field.computed) continue;
         if (!hasOwn(body, field.name)) continue;
         if (field.immutable) {
           if (String(body[field.name] ?? '') !== String(existing[field.name] ?? '')) {

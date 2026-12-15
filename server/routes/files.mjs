@@ -8,6 +8,11 @@ import { pool, query, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import {
+  getModulePermissions,
+  isOrgInScope,
+  visibleOrgId,
+} from '../utils/permissions.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -127,24 +132,8 @@ async function cleanupList(paths) {
 }
 
 /** 模块权限：admin 全权，其余用户查 user_permissions(file) */
-async function getFilePermissions(user) {
-  if (user.role === 'admin') {
-    return { canView: true, canEdit: true };
-  }
-  const row = await queryOne(
-    `SELECT can_view, can_edit FROM user_permissions
-     WHERE user_id = ? AND module_key = 'file' LIMIT 1`,
-    [user.id],
-  );
-  const canEdit = Boolean(row?.can_edit);
-  return {
-    canView: Boolean(row?.can_view) || canEdit,
-    canEdit,
-  };
-}
-
 async function assertFilePermission(user, action) {
-  const perms = await getFilePermissions(user);
+  const perms = await getModulePermissions(user, 'file');
   if (action === 'view' && !perms.canView) {
     throw bizError('没有「文件管理」的查看权限', '403');
   }
@@ -154,15 +143,8 @@ async function assertFilePermission(user, action) {
   return perms;
 }
 
-/** 数据范围：all_orgs 不限制；self_org 只能访问本组织；未分配组织返回 -1（不可见任何数据） */
-function visibleOrgId(user) {
-  if (user.data_scope === 'all_orgs') return null;
-  return user.org_id ?? -1;
-}
-
 function assertScope(user, orgId) {
-  const scope = visibleOrgId(user);
-  if (scope !== null && Number(orgId) !== scope) {
+  if (!isOrgInScope(user, orgId)) {
     throw bizError('无权访问该组织的文件', '403');
   }
 }

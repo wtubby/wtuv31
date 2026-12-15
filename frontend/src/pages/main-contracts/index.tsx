@@ -1,12 +1,16 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Popconfirm, Progress, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import { useRef, useState } from 'react';
-import type { CrudFieldConfig, CrudPageApi } from '@/components/CrudPage';
+import AmountProgress from '@/components/AmountProgress';
+import type {
+  CrudFieldConfig,
+  CrudPageApi,
+  CrudToolbarFilter,
+} from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
   CONTRACT_STATUS,
   CONTRACT_STATUS_OPTIONS,
-  CONTRACT_STATUS_VALUE_ENUM,
   enumColor,
   enumText,
 } from '@/constants/enums';
@@ -60,13 +64,6 @@ const fields: CrudFieldConfig[] = [
     span: 24,
   },
   {
-    name: 'status',
-    label: '合同状态',
-    type: 'select',
-    defaultValue: 'unsigned',
-    options: CONTRACT_STATUS_OPTIONS,
-  },
-  {
     name: 'contract_amt',
     label: '合同金额',
     type: 'decimal',
@@ -93,54 +90,19 @@ const fields: CrudFieldConfig[] = [
   },
 ];
 
-interface AmountProgressProps {
-  amount?: string | number | null;
-  contractAmt?: string | number | null;
-}
-
-/** 金额 + 进度条 + 百分比（金额按接口原样显示，不做千分位/货币符号格式化） */
-const AmountProgress: React.FC<AmountProgressProps> = ({
-  amount,
-  contractAmt,
-}) => {
-  const total = Number(contractAmt ?? 0);
-  const done = Number(amount ?? 0);
-  const percent =
-    Number.isFinite(total) && total > 0 && Number.isFinite(done)
-      ? (done / total) * 100
-      : 0;
-  const barPercent = Math.min(100, Math.max(0, percent));
-  const percentText = `${percent.toFixed(1)}%`;
-  const amountText =
-    amount === null || amount === undefined || amount === ''
-      ? '0.00'
-      : String(amount);
-  return (
-    <div style={{ lineHeight: 1.3 }}>
-      <div style={{ fontWeight: 500 }}>{amountText}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Progress
-            percent={barPercent}
-            showInfo={false}
-            size="small"
-            strokeColor="#1677ff"
-            railColor="#f0f0f0"
-          />
-        </div>
-        <span
-          style={{
-            color: 'rgba(0, 0, 0, 0.45)',
-            fontSize: 12,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {percentText}
-        </span>
-      </div>
-    </div>
-  );
-};
+/** 工具栏内联筛选：状态分段 + 关键字搜索（输入自动查询） */
+const toolbarFilters: CrudToolbarFilter[] = [
+  {
+    type: 'segmented',
+    name: 'status',
+    options: CONTRACT_STATUS_OPTIONS,
+  },
+  {
+    type: 'keyword',
+    name: 'keyword',
+    placeholder: '搜索合同名称 / 发包单位',
+  },
+];
 
 const MainContractPage: React.FC = () => {
   const [detail, setDetail] = useState<MainContractRow | null>(null);
@@ -163,12 +125,6 @@ const MainContractPage: React.FC = () => {
   };
 
   const columns: ProColumns<MainContractRow>[] = [
-    {
-      title: '关键字',
-      dataIndex: 'keyword',
-      hideInTable: true,
-      fieldProps: { placeholder: '合同名称 / 发包单位' },
-    },
     {
       title: '签约日期',
       dataIndex: 'sign_date',
@@ -214,7 +170,6 @@ const MainContractPage: React.FC = () => {
       dataIndex: 'status',
       align: 'center',
       width: 70,
-      valueEnum: CONTRACT_STATUS_VALUE_ENUM,
       render: (_, record) => (
         <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
           {enumText(CONTRACT_STATUS, record.status, record.status)}
@@ -287,8 +242,14 @@ const MainContractPage: React.FC = () => {
         apiBase="/api/main"
         columns={columns}
         fields={fields}
+        formMode="drawer"
         scrollX={936}
         hideActionColumn
+        toolbarFilters={toolbarFilters}
+        emptyText={{
+          filtered: '没有符合条件的合同，试试调整筛选条件',
+          empty: '还没有总包合同，请先创建单位后再新建总包合同',
+        }}
         apiRef={crudRef}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
@@ -298,24 +259,8 @@ const MainContractPage: React.FC = () => {
         open={Boolean(detail)}
         record={detail}
         onClose={() => setDetail(null)}
-        extra={
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={handleDetailEdit}>
-              编辑
-            </Button>
-            <Popconfirm
-              title="确定删除该总包合同吗？"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={handleDetailDelete}
-            >
-              <Button size="small" danger>
-                删除
-              </Button>
-            </Popconfirm>
-          </div>
-        }
+        onEdit={handleDetailEdit}
+        onDelete={handleDetailDelete}
       />
     </>
   );

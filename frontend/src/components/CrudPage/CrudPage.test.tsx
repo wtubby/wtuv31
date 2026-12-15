@@ -149,6 +149,62 @@ describe('CrudPage', () => {
     );
   });
 
+  it('工具栏筛选：切换状态与输入关键字后自动携带查询参数', async () => {
+    render(
+      <ConfigProvider>
+        <AntdApp>
+          <CrudPage<Row>
+            title="总包合同"
+            apiBase="/api/main"
+            columns={columns}
+            fields={fields}
+            toolbarFilters={[
+              {
+                type: 'segmented',
+                name: 'status',
+                options: [
+                  { label: '未签约', value: 'unsigned' },
+                  { label: '执行中', value: 'in_progress' },
+                ],
+              },
+              {
+                type: 'keyword',
+                name: 'keyword',
+                placeholder: '搜索合同名称',
+                debounceMs: 0,
+              },
+            ]}
+          />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByText('执行中'));
+    await waitFor(() => {
+      const listCall = requestMock.mock.calls.find(
+        ([url, options]) =>
+          url === '/api/main' &&
+          (options?.method ?? 'GET') === 'GET' &&
+          options?.params?.status === 'in_progress',
+      );
+      expect(listCall).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('搜索合同名称'), {
+      target: { value: '光伏' },
+    });
+    await waitFor(() => {
+      const listCall = requestMock.mock.calls.find(
+        ([url, options]) =>
+          url === '/api/main' &&
+          (options?.method ?? 'GET') === 'GET' &&
+          options?.params?.keyword === '光伏',
+      );
+      expect(listCall).toBeTruthy();
+    });
+  });
+
   it('新建时校验必填并按字段类型转换提交负载', async () => {
     renderPage();
     await screen.findByText('测试总包合同');
@@ -170,6 +226,28 @@ describe('CrudPage', () => {
         }),
       );
     });
+  });
+
+  it('formMode=drawer 时新建表单以抽屉形式打开', async () => {
+    const { baseElement } = render(
+      <ConfigProvider>
+        <AntdApp>
+          <CrudPage<Row>
+            title="总包合同"
+            apiBase="/api/main"
+            columns={columns}
+            fields={fields}
+            formMode="drawer"
+          />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByRole('button', { name: /新建总包合同/ }));
+    await screen.findByLabelText('合同名称');
+    expect(baseElement.querySelector('.ant-drawer')).toBeTruthy();
+    expect(baseElement.querySelector('.ant-modal')).toBeNull();
   });
 
   it('编辑提交时携带乐观锁 version', async () => {

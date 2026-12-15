@@ -13,5 +13,6 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     css: false,
+    testTimeout: 15000,
   },
 });

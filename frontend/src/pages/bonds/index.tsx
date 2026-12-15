@@ -1,133 +1,40 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Tag } from 'antd';
-import type { CrudFieldConfig } from '@/components/CrudPage';
+import { Button, Tag } from 'antd';
+import { useRef, useState } from 'react';
+import type {
+  CrudFieldConfig,
+  CrudPageApi,
+  CrudToolbarFilter,
+} from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
+  BOND_ACTUAL_FORM,
   BOND_ACTUAL_FORM_OPTIONS,
-  BOND_ACTUAL_FORM_VALUE_ENUM,
+  BOND_PLAN_FORM,
   BOND_PLAN_FORM_OPTIONS,
-  BOND_PLAN_FORM_VALUE_ENUM,
   BOND_STATUS,
   BOND_STATUS_OPTIONS,
-  BOND_STATUS_VALUE_ENUM,
+  BOND_TYPE,
   BOND_TYPE_OPTIONS,
-  BOND_TYPE_VALUE_ENUM,
   enumColor,
   enumText,
 } from '@/constants/enums';
+import BondDetailDrawer from './BondDetailDrawer';
 
 interface BondRow {
   id: number;
   version: number;
   org_name?: string | null;
+  main_contract_id?: number | null;
   main_contract_name?: string | null;
+  sub_contract_id?: number | null;
   sub_contract_name?: string | null;
   type: string;
   status: string;
-  plan_amt: string;
+  plan_amt?: string | number | null;
+  remarks?: string | null;
   [key: string]: any;
 }
-
-const columns: ProColumns<BondRow>[] = [
-  {
-    title: '关键字',
-    dataIndex: 'keyword',
-    hideInTable: true,
-    fieldProps: { placeholder: '开立机构 / 账户名' },
-  },
-  {
-    title: '担保类型',
-    dataIndex: 'type',
-    width: 110,
-    valueEnum: BOND_TYPE_VALUE_ENUM,
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 100,
-    valueEnum: BOND_STATUS_VALUE_ENUM,
-    render: (_, record) => (
-      <Tag color={enumColor(BOND_STATUS, record.status)}>
-        {enumText(BOND_STATUS, record.status, record.status)}
-      </Tag>
-    ),
-  },
-  {
-    title: '约定金额',
-    dataIndex: 'plan_amt',
-    width: 130,
-    search: false,
-    align: 'right',
-  },
-  {
-    title: '约定形式',
-    dataIndex: 'plan_form',
-    width: 100,
-    search: false,
-    valueEnum: BOND_PLAN_FORM_VALUE_ENUM,
-  },
-  {
-    title: '实缴形式',
-    dataIndex: 'actual_form',
-    width: 100,
-    search: false,
-    valueEnum: BOND_ACTUAL_FORM_VALUE_ENUM,
-    render: (_, record) => record.actual_form ?? '-',
-  },
-  {
-    title: '实缴金额',
-    dataIndex: 'actual_amt',
-    width: 130,
-    search: false,
-    align: 'right',
-    render: (_, record) => record.actual_amt ?? '-',
-  },
-  {
-    title: '开立机构',
-    dataIndex: 'issuer',
-    width: 140,
-    search: false,
-    ellipsis: true,
-    render: (_, record) => record.issuer || '-',
-  },
-  {
-    title: '关联总包合同',
-    dataIndex: 'main_contract_name',
-    width: 200,
-    search: false,
-    ellipsis: true,
-    render: (_, record) => record.main_contract_name || '-',
-  },
-  {
-    title: '关联分包合同',
-    dataIndex: 'sub_contract_name',
-    width: 200,
-    search: false,
-    ellipsis: true,
-    render: (_, record) => record.sub_contract_name || '-',
-  },
-  {
-    title: '生效日期',
-    dataIndex: 'start_date',
-    width: 110,
-    search: false,
-    render: (_, record) => record.start_date ?? '-',
-  },
-  {
-    title: '到期日期',
-    dataIndex: 'end_date',
-    width: 110,
-    search: false,
-    render: (_, record) => record.end_date ?? '-',
-  },
-  {
-    title: '签约主体',
-    dataIndex: 'org_name',
-    width: 200,
-    search: false,
-    ellipsis: true,
-  },
-];
 
 const fields: CrudFieldConfig[] = [
   {
@@ -223,15 +130,215 @@ const fields: CrudFieldConfig[] = [
   },
 ];
 
-const BondPage: React.FC = () => (
-  <CrudPage<BondRow>
-    title="担保"
-    apiBase="/api/bond"
-    columns={columns}
-    fields={fields}
-    scrollX={1900}
-    modalWidth={760}
-  />
-);
+/** 工具栏内联筛选：方向 + 状态分段 + 类型下拉 + 关键字搜索 */
+const toolbarFilters: CrudToolbarFilter[] = [
+  {
+    type: 'segmented',
+    name: 'direction',
+    options: [
+      { label: '上游', value: 'upstream' },
+      { label: '下游', value: 'downstream' },
+    ],
+  },
+  {
+    type: 'segmented',
+    name: 'status',
+    options: BOND_STATUS_OPTIONS,
+  },
+  {
+    type: 'select',
+    name: 'type',
+    placeholder: '担保类型',
+    options: BOND_TYPE_OPTIONS,
+  },
+  {
+    type: 'keyword',
+    name: 'keyword',
+    placeholder: '搜索合同 / 开立机构 / 账户名',
+  },
+];
+
+const BondPage: React.FC = () => {
+  const [detail, setDetail] = useState<BondRow | null>(null);
+  const crudRef = useRef<CrudPageApi<BondRow> | null>(null);
+
+  const handleDetailEdit = () => {
+    if (detail) {
+      crudRef.current?.openEdit(detail);
+    }
+  };
+
+  const handleDetailDelete = async () => {
+    if (!detail) {
+      return;
+    }
+    const ok = await crudRef.current?.remove(detail);
+    if (ok) {
+      setDetail(null);
+    }
+  };
+
+  const columns: ProColumns<BondRow>[] = [
+    {
+      title: '生效日期',
+      dataIndex: 'start_date',
+      width: 94,
+      sorter: true,
+      search: false,
+      render: (_, record) => record.start_date ?? '-',
+    },
+    {
+      title: '到期日期',
+      dataIndex: 'end_date',
+      width: 94,
+      sorter: true,
+      search: false,
+      render: (_, record) => record.end_date ?? '-',
+    },
+    {
+      title: '关联合同',
+      dataIndex: 'main_contract_name',
+      search: false,
+      render: (_, record) => {
+        const isUpstream = Boolean(record.main_contract_id);
+        const contractName = isUpstream
+          ? record.main_contract_name || record.sub_contract_name
+          : record.sub_contract_name || record.main_contract_name;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <Tag color={isUpstream ? 'blue' : 'purple'} style={{ margin: 0 }}>
+              {isUpstream ? '上游' : '下游'}
+            </Tag>
+            <Button
+              type="link"
+              size="small"
+              style={{
+                padding: 0,
+                height: 'auto',
+                textAlign: 'left',
+                whiteSpace: 'normal',
+              }}
+              onClick={() => setDetail(record)}
+            >
+              {contractName || '-'}
+            </Button>
+          </div>
+        );
+      },
+    },
+    {
+      title: '签约主体',
+      dataIndex: 'org_name',
+      width: 140,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '担保类型',
+      dataIndex: 'type',
+      width: 88,
+      render: (_, record) =>
+        record.type ? (
+          <Tag color={enumColor(BOND_TYPE, record.type)}>
+            {enumText(BOND_TYPE, record.type, record.type)}
+          </Tag>
+        ) : (
+          '-'
+        ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 80,
+      render: (_, record) => (
+        <Tag color={enumColor(BOND_STATUS, record.status)}>
+          {enumText(BOND_STATUS, record.status, record.status ?? '-')}
+        </Tag>
+      ),
+    },
+    {
+      title: '约定金额',
+      dataIndex: 'plan_amt',
+      width: 100,
+      search: false,
+      align: 'right',
+      render: (_, record) => record.plan_amt ?? '-',
+    },
+    {
+      title: '实缴金额',
+      dataIndex: 'actual_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+      render: (_, record) => record.actual_amt ?? '-',
+    },
+    {
+      title: '约定形式',
+      dataIndex: 'plan_form',
+      width: 84,
+      search: false,
+      render: (_, record) =>
+        record.plan_form
+          ? enumText(BOND_PLAN_FORM, record.plan_form, record.plan_form)
+          : '-',
+    },
+    {
+      title: '实缴形式',
+      dataIndex: 'actual_form',
+      width: 84,
+      search: false,
+      render: (_, record) =>
+        record.actual_form
+          ? enumText(BOND_ACTUAL_FORM, record.actual_form, record.actual_form)
+          : '-',
+    },
+    {
+      title: '开立机构',
+      dataIndex: 'issuer',
+      width: 140,
+      search: false,
+      ellipsis: true,
+      render: (_, record) => record.issuer || '-',
+    },
+    {
+      title: '备注',
+      dataIndex: 'remarks',
+      width: 140,
+      search: false,
+      ellipsis: true,
+      render: (_, record) => record.remarks || '-',
+    },
+  ];
+
+  return (
+    <>
+      <CrudPage<BondRow>
+        title="担保"
+        apiBase="/api/bond"
+        columns={columns}
+        fields={fields}
+        scrollX={1400}
+        modalWidth={760}
+        hideActionColumn
+        toolbarFilters={toolbarFilters}
+        emptyText={{
+          filtered: '没有符合条件的担保记录，试试调整筛选条件',
+          empty: '还没有担保记录，请先创建合同后再登记担保',
+        }}
+        apiRef={crudRef}
+        onUpdated={(row) => {
+          setDetail((prev) => (prev && prev.id === row.id ? row : prev));
+        }}
+      />
+      <BondDetailDrawer
+        open={Boolean(detail)}
+        record={detail}
+        onClose={() => setDetail(null)}
+        onEdit={handleDetailEdit}
+        onDelete={handleDetailDelete}
+      />
+    </>
+  );
+};
 
 export default BondPage;

@@ -1,95 +1,34 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Tag } from 'antd';
-import type { CrudFieldConfig } from '@/components/CrudPage';
+import { Button, Tag } from 'antd';
+import { useRef, useState } from 'react';
+import type {
+  CrudFieldConfig,
+  CrudPageApi,
+  CrudToolbarFilter,
+} from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
   enumColor,
   enumText,
   RECEIPT_STATUS,
   RECEIPT_STATUS_OPTIONS,
-  RECEIPT_STATUS_VALUE_ENUM,
 } from '@/constants/enums';
+import ReceiptDetailDrawer from './ReceiptDetailDrawer';
 
 interface ReceiptRow {
   id: number;
   version: number;
   org_name?: string | null;
   main_contract_name?: string | null;
+  apply_date?: string | null;
+  rec_date?: string | null;
   rec_amt: string;
   payer_name: string;
   payee_name: string;
   status: string;
+  remarks?: string | null;
   [key: string]: any;
 }
-
-const columns: ProColumns<ReceiptRow>[] = [
-  {
-    title: '关键字',
-    dataIndex: 'keyword',
-    hideInTable: true,
-    fieldProps: { placeholder: '付款方 / 收款方 / 合同名称' },
-  },
-  {
-    title: '关联总包合同',
-    dataIndex: 'main_contract_name',
-    width: 220,
-    search: false,
-    ellipsis: true,
-  },
-  {
-    title: '付款方名称',
-    dataIndex: 'payer_name',
-    width: 180,
-    search: false,
-    ellipsis: true,
-  },
-  {
-    title: '收款方名称',
-    dataIndex: 'payee_name',
-    width: 180,
-    search: false,
-    ellipsis: true,
-  },
-  {
-    title: '收款金额',
-    dataIndex: 'rec_amt',
-    width: 140,
-    search: false,
-    align: 'right',
-  },
-  {
-    title: '请款日期',
-    dataIndex: 'apply_date',
-    width: 120,
-    search: false,
-    render: (_, record) => record.apply_date ?? '-',
-  },
-  {
-    title: '到账日期',
-    dataIndex: 'rec_date',
-    width: 120,
-    search: false,
-    render: (_, record) => record.rec_date ?? '-',
-  },
-  {
-    title: '收款状态',
-    dataIndex: 'status',
-    width: 100,
-    valueEnum: RECEIPT_STATUS_VALUE_ENUM,
-    render: (_, record) => (
-      <Tag color={enumColor(RECEIPT_STATUS, record.status)}>
-        {enumText(RECEIPT_STATUS, record.status, record.status)}
-      </Tag>
-    ),
-  },
-  {
-    title: '签约主体',
-    dataIndex: 'org_name',
-    width: 200,
-    search: false,
-    ellipsis: true,
-  },
-];
 
 const fields: CrudFieldConfig[] = [
   {
@@ -167,14 +106,147 @@ const fields: CrudFieldConfig[] = [
   },
 ];
 
-const ReceivePage: React.FC = () => (
-  <CrudPage<ReceiptRow>
-    title="收款"
-    apiBase="/api/receive"
-    columns={columns}
-    fields={fields}
-    scrollX={1500}
-  />
-);
+/** 工具栏内联筛选：状态分段 + 关键字搜索（输入自动查询） */
+const toolbarFilters: CrudToolbarFilter[] = [
+  {
+    type: 'segmented',
+    name: 'status',
+    options: RECEIPT_STATUS_OPTIONS,
+  },
+  {
+    type: 'keyword',
+    name: 'keyword',
+    placeholder: '搜索合同名称 / 付款方 / 收款方',
+  },
+];
+
+const ReceivePage: React.FC = () => {
+  const [detail, setDetail] = useState<ReceiptRow | null>(null);
+  const crudRef = useRef<CrudPageApi<ReceiptRow> | null>(null);
+
+  const handleDetailEdit = () => {
+    if (detail) {
+      crudRef.current?.openEdit(detail);
+    }
+  };
+
+  const handleDetailDelete = async () => {
+    if (!detail) {
+      return;
+    }
+    const ok = await crudRef.current?.remove(detail);
+    if (ok) {
+      setDetail(null);
+    }
+  };
+
+  const columns: ProColumns<ReceiptRow>[] = [
+    {
+      title: '到账日期',
+      dataIndex: 'rec_date',
+      width: 94,
+      sorter: true,
+      search: false,
+      render: (_, record) => record.rec_date ?? '-',
+    },
+    {
+      title: '关联总包合同',
+      dataIndex: 'main_contract_name',
+      search: false,
+      render: (_, record) => (
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0, textAlign: 'left', whiteSpace: 'normal' }}
+          onClick={() => setDetail(record)}
+        >
+          {record.main_contract_name || '-'}
+        </Button>
+      ),
+    },
+    {
+      title: '付款方名称',
+      dataIndex: 'payer_name',
+      width: 200,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '收款方名称',
+      dataIndex: 'payee_name',
+      width: 200,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '收款金额',
+      dataIndex: 'rec_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+    },
+    {
+      title: '收款状态',
+      dataIndex: 'status',
+      width: 88,
+      render: (_, record) => (
+        <Tag color={enumColor(RECEIPT_STATUS, record.status)}>
+          {enumText(RECEIPT_STATUS, record.status, record.status)}
+        </Tag>
+      ),
+    },
+    {
+      title: '请款日期',
+      dataIndex: 'apply_date',
+      width: 96,
+      search: false,
+      render: (_, record) => record.apply_date ?? '-',
+    },
+    {
+      title: '签约主体',
+      dataIndex: 'org_name',
+      width: 150,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '备注',
+      dataIndex: 'remarks',
+      width: 140,
+      search: false,
+      ellipsis: true,
+      render: (_, record) => record.remarks || '-',
+    },
+  ];
+
+  return (
+    <>
+      <CrudPage<ReceiptRow>
+        title="收款"
+        apiBase="/api/receive"
+        columns={columns}
+        fields={fields}
+        scrollX={1300}
+        hideActionColumn
+        toolbarFilters={toolbarFilters}
+        emptyText={{
+          filtered: '没有符合条件的收款记录，试试调整筛选条件',
+          empty: '还没有收款记录，请先有总包合同后再登记收款',
+        }}
+        apiRef={crudRef}
+        onUpdated={(row) => {
+          setDetail((prev) => (prev && prev.id === row.id ? row : prev));
+        }}
+      />
+      <ReceiptDetailDrawer
+        open={Boolean(detail)}
+        record={detail}
+        onClose={() => setDetail(null)}
+        onEdit={handleDetailEdit}
+        onDelete={handleDetailDelete}
+      />
+    </>
+  );
+};
 
 export default ReceivePage;

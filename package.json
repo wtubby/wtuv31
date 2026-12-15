@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "npm --prefix frontend run dev",
     "dev:web": "npm --prefix frontend run dev",
-    "server": "node server/index.mjs",
+    "server": "node --watch server/index.mjs",
     "dev:all": "concurrently -k -n api,web -c magenta,cyan \"npm:server\" \"npm:dev:web\"",
     "build": "npm --prefix frontend run build",
     "preview": "npm --prefix frontend run preview",
@@ -27,6 +27,7 @@
     "mysql2": "^3.26.6"
   },
   "devDependencies": {
+    "@ant-design/cli": "^6.7.3",
     "@biomejs/biome": "^2.6.3",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",

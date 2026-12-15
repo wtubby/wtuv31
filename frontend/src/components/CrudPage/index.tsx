@@ -1,12 +1,14 @@
-import { PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { PageContainer, ProTable } from '@ant-design/pro-components';
+import { ProTable } from '@ant-design/pro-components';
 import type { FormInstance, FormRule } from 'antd';
 import {
   App,
   Button,
   Col,
   DatePicker,
+  Drawer,
+  Flex,
   Form,
   Input,
   InputNumber,
@@ -14,6 +16,7 @@ import {
   Popconfirm,
   Radio,
   Row,
+  Segmented,
   Select,
 } from 'antd';
 import type { Dayjs } from 'dayjs';
@@ -80,6 +83,41 @@ export interface CrudPageApi<T> {
   remove: (record: T) => Promise<boolean>;
 }
 
+export interface CrudToolbarFilterOption {
+  label: string;
+  value: string;
+}
+
+/**
+ * 工具栏内联筛选配置（传入 toolbarFilters 后隐藏 ProTable 顶部搜索表单）：
+ * - segmented：分段选择，首项为「全部」用于清空筛选
+ * - select：下拉筛选
+ * - keyword：搜索框，输入后防抖自动查询
+ */
+export type CrudToolbarFilter =
+  | {
+      type: 'segmented';
+      /** 查询字段名（与列表 request 参数同名） */
+      name: string;
+      options: CrudToolbarFilterOption[];
+      /** 「全部」项文案，点击表示不筛选，默认「全部」 */
+      allLabel?: string;
+    }
+  | {
+      type: 'select';
+      name: string;
+      options: CrudToolbarFilterOption[];
+      placeholder?: string;
+      width?: number;
+    }
+  | {
+      type: 'keyword';
+      name: string;
+      placeholder?: string;
+      width?: number;
+      debounceMs?: number;
+    };
+
 export interface CrudPageProps<T extends Record<string, unknown>> {
   /** 模块中文名，用于标题与提示 */
   title: string;
@@ -89,6 +127,8 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   fields: CrudFieldConfig[];
   rowKey?: string;
   modalWidth?: number;
+  /** 新建/编辑表单容器：modal 弹窗（默认）或 drawer 右侧抽屉 */
+  formMode?: 'modal' | 'drawer';
   scrollX?: number;
   /** 新建/编辑弹窗是否用两列布局，默认 true */
   twoColumn?: boolean;
@@ -102,6 +142,10 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   hideActionColumn?: boolean;
   /** 编辑保存成功后回调（返回最新记录） */
   onUpdated?: (record: T) => void;
+  /** 工具栏内联筛选（配置后隐藏顶部搜索表单，筛选值变化自动回第一页并重新查询） */
+  toolbarFilters?: CrudToolbarFilter[];
+  /** 空状态文案：有筛选条件时 / 无筛选条件时 */
+  emptyText?: { filtered: string; empty: string };
 }
 
 type FieldValue = unknown;
@@ -225,6 +269,7 @@ function CrudPage<T extends Record<string, unknown>>({
   fields,
   rowKey = 'id',
   modalWidth = 720,
+  formMode = 'modal',
   scrollX,
   twoColumn = true,
   extraActions,
@@ -232,6 +277,8 @@ function CrudPage<T extends Record<string, unknown>>({
   apiRef,
   hideActionColumn = false,
   onUpdated,
+  toolbarFilters,
+  emptyText,
 }: CrudPageProps<T>) {
   const { message } = App.useApp();
   const actionRef = useRef<ActionType | null>(null);
@@ -243,6 +290,94 @@ function CrudPage<T extends Record<string, unknown>>({
   const [editing, setEditing] = useState<T | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
+  const hasToolbarFilters = Boolean(toolbarFilters?.length);
+  // 工具栏筛选值：keyword 防抖后才写入，所有筛选值变化都会随 params 触发重新查询
+  const [filterValues, setFilterValues] = useState<Record<string, unknown>>({});
+  const [keywordInputs, setKeywordInputs] = useState<Record<string, string>>(
+    {},
+  );
+  const filterTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
+    {},
+  );
+
+  useEffect(() => {
+    const timers = filterTimers.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  const setFilterValue = (name: string, value: unknown) => {
+    const next = value === '' || value === null ? undefined : value;
+    setFilterValues((prev) =>
+      prev[name] === next ? prev : { ...prev, [name]: next },
+    );
+  };
+
+  const handleKeywordInput = (
+    name: string,
+    value: string,
+    debounceMs = 300,
+  ) => {
+    setKeywordInputs((prev) => ({ ...prev, [name]: value }));
+    if (filterTimers.current[name]) {
+      clearTimeout(filterTimers.current[name]);
+    }
+    filterTimers.current[name] = setTimeout(() => {
+      setFilterValue(name, value.trim());
+    }, debounceMs);
+  };
+
+  const hasActiveToolbarFilter = Object.values(filterValues).some(
+    (value) => value !== undefined && value !== null && value !== '',
+  );
+
+  const renderToolbarFilter = (filter: CrudToolbarFilter) => {
+    if (filter.type === 'segmented') {
+      const current = filterValues[filter.name];
+      return (
+        <Segmented
+          key={filter.name}
+          value={current === undefined ? '' : String(current)}
+          onChange={(value) => setFilterValue(filter.name, String(value))}
+          options={[
+            { label: filter.allLabel ?? '全部', value: '' },
+            ...filter.options,
+          ]}
+        />
+      );
+    }
+    if (filter.type === 'select') {
+      const current = filterValues[filter.name];
+      return (
+        <Select
+          key={filter.name}
+          allowClear
+          showSearch={{ optionFilterProp: 'label' }}
+          placeholder={filter.placeholder ?? '请选择'}
+          options={filter.options}
+          value={current === undefined ? undefined : String(current)}
+          onChange={(value) => setFilterValue(filter.name, value)}
+          style={{ width: filter.width ?? 140 }}
+        />
+      );
+    }
+    return (
+      <Input
+        key={filter.name}
+        allowClear
+        prefix={<SearchOutlined />}
+        placeholder={filter.placeholder ?? '请输入关键字'}
+        value={keywordInputs[filter.name] ?? ''}
+        onChange={(event) =>
+          handleKeywordInput(filter.name, event.target.value, filter.debounceMs)
+        }
+        style={{ width: filter.width ?? 260 }}
+      />
+    );
+  };
 
   // 当前需要加载的选项接口（含依赖表单值的动态模板接口）
   const optionsUrls = useMemo(() => {
@@ -533,15 +668,61 @@ function CrudPage<T extends Record<string, unknown>>({
   const currentKey = editing ? String(editing[rowKey]) : 'new';
   const colSpan = (field: CrudFieldConfig) =>
     field.span ?? (twoColumn ? 12 : 24);
+  const formTitle = editing ? `编辑${title}` : `新建${title}`;
+  const formContent = (
+    <Form
+      key={currentKey}
+      form={form}
+      layout="vertical"
+      preserve={false}
+      initialValues={buildInitialValues(editing)}
+      onValuesChange={handleValuesChange}
+    >
+      <Row gutter={16}>
+        {fields.map((field) => (
+          <Col key={field.name} span={colSpan(field)}>
+            <Form.Item
+              name={field.type === 'display' ? undefined : field.name}
+              label={field.label}
+              rules={buildRules(field)}
+            >
+              {renderControl(field)}
+            </Form.Item>
+          </Col>
+        ))}
+      </Row>
+    </Form>
+  );
 
   return (
-    <PageContainer>
+    <>
       <ProTable<T>
         headerTitle={title}
         actionRef={actionRef}
         rowKey={rowKey}
         scroll={scrollX ? { x: scrollX } : undefined}
-        search={{ labelWidth: 'auto' }}
+        search={hasToolbarFilters ? false : { labelWidth: 'auto' }}
+        toolbar={
+          hasToolbarFilters
+            ? {
+                filter: (
+                  <Flex align="center" wrap gap={12}>
+                    {toolbarFilters?.map(renderToolbarFilter)}
+                  </Flex>
+                ),
+              }
+            : undefined
+        }
+        params={hasToolbarFilters ? filterValues : undefined}
+        locale={
+          emptyText
+            ? {
+                emptyText: hasActiveToolbarFilter
+                  ? emptyText.filtered
+                  : emptyText.empty,
+              }
+            : undefined
+        }
         columns={tableColumns}
         request={async (params, sort) => {
           const sortField = sort
@@ -581,42 +762,41 @@ function CrudPage<T extends Record<string, unknown>>({
           </Button>,
         ]}
       />
-      <Modal
-        title={editing ? `编辑${title}` : `新建${title}`}
-        open={modalOpen}
-        width={modalWidth}
-        onCancel={closeModal}
-        onOk={handleSubmit}
-        confirmLoading={saving}
-        okText="保存"
-        cancelText="取消"
-        destroyOnHidden
-        mask={{ closable: false }}
-      >
-        <Form
-          key={currentKey}
-          form={form}
-          layout="vertical"
-          preserve={false}
-          initialValues={buildInitialValues(editing)}
-          onValuesChange={handleValuesChange}
+      {formMode === 'drawer' ? (
+        <Drawer
+          title={formTitle}
+          open={modalOpen}
+          size={modalWidth}
+          onClose={closeModal}
+          destroyOnHidden
+          footer={
+            <Flex justify="flex-end" gap={8}>
+              <Button onClick={closeModal}>取消</Button>
+              <Button type="primary" loading={saving} onClick={handleSubmit}>
+                保存
+              </Button>
+            </Flex>
+          }
         >
-          <Row gutter={16}>
-            {fields.map((field) => (
-              <Col key={field.name} span={colSpan(field)}>
-                <Form.Item
-                  name={field.type === 'display' ? undefined : field.name}
-                  label={field.label}
-                  rules={buildRules(field)}
-                >
-                  {renderControl(field)}
-                </Form.Item>
-              </Col>
-            ))}
-          </Row>
-        </Form>
-      </Modal>
-    </PageContainer>
+          {formContent}
+        </Drawer>
+      ) : (
+        <Modal
+          title={formTitle}
+          open={modalOpen}
+          width={modalWidth}
+          onCancel={closeModal}
+          onOk={handleSubmit}
+          confirmLoading={saving}
+          okText="保存"
+          cancelText="取消"
+          destroyOnHidden
+          mask={{ closable: false }}
+        >
+          {formContent}
+        </Modal>
+      )}
+    </>
   );
 }
 

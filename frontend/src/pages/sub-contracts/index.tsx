@@ -1,19 +1,26 @@
+import { SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Popconfirm, Tag } from 'antd';
+import { Button, Tag, Tooltip, theme } from 'antd';
+import type { ReactNode } from 'react';
 import { useRef, useState } from 'react';
-import type { CrudFieldConfig, CrudPageApi } from '@/components/CrudPage';
+import AmountProgress from '@/components/AmountProgress';
+import type {
+  CrudFieldConfig,
+  CrudPageApi,
+  CrudToolbarFilter,
+} from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
-import DetailDrawer from '@/components/DetailDrawer';
 import {
+  BOND_STATUS,
+  BOND_TYPE,
   CONTRACT_STATUS,
   CONTRACT_STATUS_OPTIONS,
-  CONTRACT_STATUS_VALUE_ENUM,
   enumColor,
   enumText,
   SUB_CONTRACT_TYPE,
   SUB_CONTRACT_TYPE_OPTIONS,
-  SUB_CONTRACT_TYPE_VALUE_ENUM,
 } from '@/constants/enums';
+import SubContractDetailDrawer from './SubContractDetailDrawer';
 
 interface SubContractRow {
   id: number;
@@ -27,6 +34,10 @@ interface SubContractRow {
   status: string;
   contract_amt: string;
   settle_amt?: string | null;
+  paid_amt?: string | number | null;
+  invoiced_amt?: string | number | null;
+  /** 服务端汇总的关联担保摘要：type:status,type:status */
+  bond_summary?: string | null;
   sign_date?: string | null;
   start_date?: string | null;
   finish_date?: string | null;
@@ -75,13 +86,6 @@ const fields: CrudFieldConfig[] = [
     options: SUB_CONTRACT_TYPE_OPTIONS,
   },
   {
-    name: 'status',
-    label: '合同状态',
-    type: 'select',
-    defaultValue: 'unsigned',
-    options: CONTRACT_STATUS_OPTIONS,
-  },
-  {
     name: 'contract_amt',
     label: '合同金额',
     type: 'decimal',
@@ -101,9 +105,80 @@ const fields: CrudFieldConfig[] = [
   },
 ];
 
+/** 工具栏内联筛选：状态分段 + 分包类型下拉 + 关键字搜索（输入自动查询） */
+const toolbarFilters: CrudToolbarFilter[] = [
+  {
+    type: 'segmented',
+    name: 'status',
+    options: CONTRACT_STATUS_OPTIONS,
+  },
+  {
+    type: 'select',
+    name: 'type',
+    placeholder: '分包类型',
+    options: SUB_CONTRACT_TYPE_OPTIONS,
+  },
+  {
+    type: 'keyword',
+    name: 'keyword',
+    placeholder: '搜索合同名称 / 分包单位',
+  },
+];
+
+/** 担保列图标：履约担保 / 民工担保 */
+const BOND_ICONS: Record<string, ReactNode> = {
+  performance: <SafetyCertificateOutlined />,
+  migrant_worker: <TeamOutlined />,
+};
+
 const SubContractPage: React.FC = () => {
+  const { token } = theme.useToken();
   const [detail, setDetail] = useState<SubContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<SubContractRow> | null>(null);
+
+  /** 解析 bond_summary（type:status,...）并渲染担保图标 + Tooltip 说明 */
+  const renderBondIcons = (summary?: string | null) => {
+    const items = (summary ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map((pair) => {
+        const [type, status = ''] = pair.split(':');
+        return { type, status };
+      })
+      .filter((item) => Boolean(item.type) && Boolean(BOND_ICONS[item.type]));
+    if (items.length === 0) {
+      return '-';
+    }
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+        }}
+      >
+        {items.map(({ type, status }) => {
+          const color =
+            status === 'in_force'
+              ? token.colorSuccess
+              : status === 'expired'
+                ? token.colorError
+                : token.colorTextDisabled;
+          return (
+            <Tooltip
+              key={type}
+              title={`${enumText(BOND_TYPE, type, type)} · ${enumText(BOND_STATUS, status, status || '-')}`}
+            >
+              <span style={{ display: 'inline-flex', color, fontSize: 16 }}>
+                {BOND_ICONS[type]}
+              </span>
+            </Tooltip>
+          );
+        })}
+      </div>
+    );
+  };
 
   const handleDetailEdit = () => {
     if (detail) {
@@ -122,12 +197,6 @@ const SubContractPage: React.FC = () => {
   };
 
   const columns: ProColumns<SubContractRow>[] = [
-    {
-      title: '关键字',
-      dataIndex: 'keyword',
-      hideInTable: true,
-      fieldProps: { placeholder: '分包合同名称 / 分包单位' },
-    },
     {
       title: '签订日期',
       dataIndex: 'sign_date',
@@ -152,58 +221,86 @@ const SubContractPage: React.FC = () => {
       ),
     },
     {
-      title: '分包/供应单位',
-      dataIndex: 'vendor_name',
-      width: 120,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '关联总包合同',
-      dataIndex: 'main_contract_name',
-      width: 150,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '分包类型',
-      dataIndex: 'type',
-      width: 84,
-      valueEnum: SUB_CONTRACT_TYPE_VALUE_ENUM,
-    },
-    {
-      title: '合同状态',
-      dataIndex: 'status',
-      width: 68,
-      valueEnum: CONTRACT_STATUS_VALUE_ENUM,
-      render: (_, record) => (
-        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
-          {enumText(CONTRACT_STATUS, record.status, record.status)}
-        </Tag>
-      ),
-    },
-    {
-      title: '合同金额',
-      dataIndex: 'contract_amt',
-      width: 94,
-      search: false,
-      align: 'right',
-    },
-    {
-      title: '结算金额',
-      dataIndex: 'settle_amt',
-      width: 94,
-      search: false,
-      align: 'right',
-      render: (_, record) => record.settle_amt ?? '-',
-    },
-    {
       title: '签约主体',
       dataIndex: 'org_name',
       width: 84,
       search: false,
       ellipsis: true,
       render: (_, record) => record.org_short_name || record.org_name || '-',
+    },
+    {
+      title: '分包/供应单位',
+      dataIndex: 'vendor_name',
+      width: 230,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '担保',
+      dataIndex: 'bond_summary',
+      width: 84,
+      align: 'center',
+      search: false,
+      render: (_, record) => renderBondIcons(record.bond_summary),
+    },
+    {
+      title: '分包类型',
+      dataIndex: 'type',
+      width: 84,
+      render: (_, record) =>
+        enumText(SUB_CONTRACT_TYPE, record.type, record.type ?? '-'),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 68,
+      render: (_, record) => (
+        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
+          {enumText(CONTRACT_STATUS, record.status, record.status)}
+        </Tag>
+      ),
+    },
+
+    {
+      title: '合同金额',
+      dataIndex: 'contract_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+    },
+    {
+      title: '结算金额',
+      dataIndex: 'settle_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+      render: (_, record) => record.settle_amt ?? '-',
+    },
+    {
+      title: '付款',
+      dataIndex: 'paid_amt',
+      width: 106,
+      search: false,
+      align: 'right',
+      render: (_, record) => (
+        <AmountProgress
+          amount={record.paid_amt}
+          contractAmt={record.contract_amt}
+        />
+      ),
+    },
+    {
+      title: '开票',
+      dataIndex: 'invoiced_amt',
+      width: 106,
+      search: false,
+      align: 'right',
+      render: (_, record) => (
+        <AmountProgress
+          amount={record.invoiced_amt}
+          contractAmt={record.contract_amt}
+        />
+      ),
     },
   ];
 
@@ -214,113 +311,25 @@ const SubContractPage: React.FC = () => {
         apiBase="/api/sub"
         columns={columns}
         fields={fields}
-        scrollX={788}
+        formMode="drawer"
+        scrollX={1000}
         hideActionColumn
+        toolbarFilters={toolbarFilters}
+        emptyText={{
+          filtered: '没有符合条件的合同，试试调整筛选条件',
+          empty: '还没有分包合同，请先从总包合同页面创建',
+        }}
         apiRef={crudRef}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}
       />
-      <DetailDrawer<SubContractRow>
+      <SubContractDetailDrawer
         open={Boolean(detail)}
-        title="分包合同详情"
         record={detail}
         onClose={() => setDetail(null)}
-        extra={
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={handleDetailEdit}>
-              编辑
-            </Button>
-            <Popconfirm
-              title="确定删除该分包合同吗？"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={handleDetailDelete}
-            >
-              <Button size="small" danger>
-                删除
-              </Button>
-            </Popconfirm>
-          </div>
-        }
-        items={(row) => [
-          {
-            key: 'contract_name',
-            label: '分包合同名称',
-            children: row.contract_name,
-          },
-          {
-            key: 'status',
-            label: '合同状态',
-            children: (
-              <Tag color={enumColor(CONTRACT_STATUS, row.status)}>
-                {enumText(CONTRACT_STATUS, row.status, row.status)}
-              </Tag>
-            ),
-          },
-          {
-            key: 'type',
-            label: '分包类型',
-            children: enumText(SUB_CONTRACT_TYPE, row.type, row.type ?? '-'),
-          },
-          {
-            key: 'org_name',
-            label: '签约主体',
-            children: row.org_name || '-',
-          },
-          {
-            key: 'vendor_name',
-            label: '分包/供应单位',
-            children: row.vendor_name || '-',
-          },
-          {
-            key: 'main_contract_name',
-            label: '关联总包合同',
-            children: row.main_contract_name || '-',
-          },
-          {
-            key: 'contract_amt',
-            label: '合同金额',
-            children: row.contract_amt ?? '-',
-          },
-          {
-            key: 'settle_amt',
-            label: '结算金额',
-            children: row.settle_amt ?? '-',
-          },
-          {
-            key: 'sign_date',
-            label: '签约日期',
-            children: row.sign_date ?? '-',
-          },
-          {
-            key: 'start_date',
-            label: '开工日期',
-            children: row.start_date ?? '-',
-          },
-          {
-            key: 'finish_date',
-            label: '竣工日期',
-            children: row.finish_date ?? '-',
-          },
-          {
-            key: 'settle_date',
-            label: '结算日期',
-            children: row.settle_date ?? '-',
-          },
-          { key: 'remarks', label: '备注', children: row.remarks || '-' },
-          {
-            key: 'created_at',
-            label: '创建时间',
-            children: row.created_at ?? '-',
-          },
-          {
-            key: 'updated_at',
-            label: '更新时间',
-            children: row.updated_at ?? '-',
-          },
-        ]}
+        onEdit={handleDetailEdit}
+        onDelete={handleDetailDelete}
       />
     </>
   );

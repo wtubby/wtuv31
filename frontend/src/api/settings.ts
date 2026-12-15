@@ -42,3 +42,19 @@ export async function updateSetting(
     data,
   });
 }
+
+export interface PublicSettings {
+  system_name: string | null;
+  system_logo: string | null;
+}
+
+/** 公开系统基础信息 GET /api/app-settings/public（登录前后均可读） */
+export async function queryPublicSettings() {
+  return request<{ success: boolean; data: PublicSettings }>(
+    '/api/app-settings/public',
+    {
+      method: 'GET',
+      skipErrorHandler: true,
+    },
+  );
+}

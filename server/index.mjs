@@ -2,10 +2,15 @@ import 'dotenv/config';
 import express from 'express';
 import session from 'express-session';
 import { pool } from './db.mjs';
+import appSettingsRouter from './routes/appSettings.mjs';
+import accountRouter from './routes/account.mjs';
 import authRouter from './routes/auth.mjs';
 import bankAccountsRouter from './routes/bankAccounts.mjs';
 import { registerBusinessRoutes } from './routes/business.mjs';
-import contractDetailRouter from './routes/contractDetail.mjs';
+import {
+  mainContractDetailRouter,
+  subContractDetailRouter,
+} from './routes/contractDetail.mjs';
 import filesRouter from './routes/files.mjs';
 import logsRouter from './routes/logs.mjs';
 import optionsRouter from './routes/options.mjs';
@@ -61,12 +66,15 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.use('/api', authRouter);
+app.use('/api/account', accountRouter);
+app.use('/api/app-settings', appSettingsRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/options', optionsRouter);
 app.use('/api/logs', logsRouter);
 app.use('/api/bank-accounts', bankAccountsRouter);
 app.use('/api/files', filesRouter);
-app.use('/api/main', contractDetailRouter);
+app.use('/api/main', mainContractDetailRouter);
+app.use('/api/sub', subContractDetailRouter);
 registerBusinessRoutes(app);
 
 // 未实现的接口统一返回 JSON，避免前端拿到 HTML

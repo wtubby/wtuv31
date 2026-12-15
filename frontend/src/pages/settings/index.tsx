@@ -27,6 +27,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SettingItem } from '@/api/settings';
 import { querySettings, updateSetting } from '@/api/settings';
+import { useAppSettings } from '@/stores/appSettingsStore';
 
 const BASIC_KEYS = new Set(['system_name', 'system_logo']);
 
@@ -307,6 +308,7 @@ const SystemPage: React.FC = () => {
   const [settings, setSettings] = useState<SettingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeKey, setActiveKey] = useState<string>('basic');
+  const { refreshSettings } = useAppSettings();
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -319,6 +321,10 @@ const SystemPage: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const handleSaved = useCallback(async () => {
+    await Promise.all([loadSettings(), refreshSettings()]);
+  }, [loadSettings, refreshSettings]);
 
   useEffect(() => {
     void loadSettings();
@@ -402,7 +408,7 @@ const SystemPage: React.FC = () => {
               <SettingGroupForm
                 key={selectedGroup.key}
                 settings={selectedGroup.items}
-                onSaved={loadSettings}
+                onSaved={handleSaved}
               />
             </Flex>
           </Card>

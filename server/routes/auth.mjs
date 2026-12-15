@@ -36,10 +36,12 @@ const USER_COLUMNS = [
   'username',
   'role',
   'full_name',
+  'avatar',
   'status',
   'org_id',
   'data_scope',
   'last_login_at',
+  'version',
 ].join(', ');
 
 /** 把 users 行转换成前端 API.CurrentUser 结构 */
@@ -50,7 +52,9 @@ function toCurrentUser(row) {
     access: row.role,
     title: row.role,
     email: '',
-    avatar: '',
+    avatar: row.avatar
+      ? `/api/account/avatar?v=${encodeURIComponent(String(row.version ?? 0))}`
+      : '',
     signature: '',
     group: '',
     tags: [],

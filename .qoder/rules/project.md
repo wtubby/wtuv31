@@ -22,7 +22,7 @@ npm run build      # frontend: tsc --noEmit && vite build
 
 ## 2. Ant Design 开发规范（强制）
 
-写任何 antd 相关代码前，必须用官方 `@ant-design/cli` 查询，不要凭记忆写 API/组件用法。本机已全局安装（`antd` 直接可用，6.7.3）；项目内不再单独依赖，优先使用 `antd` 命令：
+写任何 antd 相关代码前，必须用官方 `@ant-design/cli` 查询，不要凭记忆写 API/组件用法。已作为根项目 devDependency 安装（`@ant-design/cli` `^6.7.3`，`npm install` 后可直接使用 `npx antd` / `antd`）：
 
 - 写组件前查询：`antd info <Component> --lang zh`（Props/类型/默认值/废弃状态）
 - 取可运行示例：`antd demo <Component> <demo> --format json`

@@ -1,67 +1,40 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Dependencies
+node_modules/
 
-# dependencies
-**/node_modules
-# roadhog-api-doc ignore
-/src/utils/request-temp.js
-_roadhog-api-doc
+# Build outputs
+dist/
+build/
+coverage/
 
-# production
-/dist
-
-# misc
-.DS_Store
-npm-debug.log*
-yarn-error.log
-
-/coverage
-.idea
-yarn.lock
-*bak
-.vscode
-
-
-# visual studio code
-.history
+# Logs
 *.log
-functions/*
-.temp/**
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# claude code local settings
-.claude/settings.local.json
-
-# umi
-.umi
-.umi-production
-.umi-test
-.umi-undefined
-.turbopack
-
-# screenshot
-screenshot
-.firebase
-
-build
-
-# worktrees
-.worktrees
-
-# superpowers docs
-docs/superpowers
-
-# cloudflare wrangler
-.wrangler
-requestRecord.mock.js
-
-.vitest
-e2e-out
-
-# 本地上传文件目录
-/uploads
-
-# 本地数据库凭据
+# Local env / secrets
 .env
 .env.local
+.env.*.local
 
-# Vite 前端构建产物
-/frontend/dist
+# Local uploads
+/uploads
+
+# Test / tooling artifacts
+.vitest/
+e2e-out/
+playwright-report/
+test-results/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+.history/
+*.bak
+
+# Claude local settings
+.claude/settings.local.json
+
+# Git worktrees
+.worktrees/

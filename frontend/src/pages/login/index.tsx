@@ -4,6 +4,8 @@ import type { FC } from 'react';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginAccount } from '@/api/auth';
+import SystemLogo from '@/components/SystemLogo';
+import { useAppSettings } from '@/stores/appSettingsStore';
 import { useAuth } from '@/stores/authStore';
 import { getSafeRedirectUrl } from '@/utils/redirect';
 
@@ -17,6 +19,7 @@ const LoginPage: FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading, initialized, refreshUser } = useAuth();
+  const { systemName, systemLogo } = useAppSettings();
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
@@ -59,7 +62,13 @@ const LoginPage: FC = () => {
       style={{ minHeight: '100vh', padding: 24, background: '#f5f7fa' }}
     >
       <Card style={{ width: 380 }}>
-        <Flex vertical align="center" gap={8} style={{ marginBottom: 24 }}>
+        <Flex
+          align="center"
+          justify="center"
+          gap={12}
+          wrap="nowrap"
+          style={{ marginBottom: 24 }}
+        >
           <Flex
             align="center"
             justify="center"
@@ -67,17 +76,25 @@ const LoginPage: FC = () => {
               width: 48,
               height: 48,
               borderRadius: 12,
-              background: '#1677ff',
+              background: systemLogo ? 'transparent' : '#1677ff',
               color: '#fff',
               fontSize: 24,
             }}
           >
-            <BankOutlined />
+            {systemLogo ? (
+              <SystemLogo
+                src={systemLogo}
+                size={48}
+                color="#1677ff"
+                style={{ borderRadius: 12 }}
+              />
+            ) : (
+              <BankOutlined />
+            )}
           </Flex>
           <Typography.Title level={3} style={{ margin: 0 }}>
-            工程财务管理系统
+            {systemName}
           </Typography.Title>
-          <Typography.Text type="secondary">请登录后使用</Typography.Text>
         </Flex>
         {errorText ? (
           <Alert

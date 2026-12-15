@@ -8,16 +8,20 @@ import {
 import { App as AntdApp, ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SettingItem } from '@/api/settings';
+import { AppSettingsProvider } from '@/stores/appSettingsStore';
 import SystemPage from './index';
 
-const { querySettingsMock, updateSettingMock } = vi.hoisted(() => ({
-  querySettingsMock: vi.fn(),
-  updateSettingMock: vi.fn(),
-}));
+const { querySettingsMock, updateSettingMock, queryPublicSettingsMock } =
+  vi.hoisted(() => ({
+    querySettingsMock: vi.fn(),
+    updateSettingMock: vi.fn(),
+    queryPublicSettingsMock: vi.fn(),
+  }));
 
 vi.mock('@/api/settings', () => ({
   querySettings: querySettingsMock,
   updateSetting: updateSettingMock,
+  queryPublicSettings: queryPublicSettingsMock,
 }));
 
 const SETTINGS: SettingItem[] = [
@@ -93,7 +97,9 @@ function renderPage() {
   return render(
     <ConfigProvider>
       <AntdApp>
-        <SystemPage />
+        <AppSettingsProvider>
+          <SystemPage />
+        </AppSettingsProvider>
       </AntdApp>
     </ConfigProvider>,
   );
@@ -130,6 +136,10 @@ describe('SystemPage', () => {
       success: true,
       data: SETTINGS,
       total: SETTINGS.length,
+    });
+    queryPublicSettingsMock.mockResolvedValue({
+      success: true,
+      data: { system_name: '项目管理系统', system_logo: null },
     });
     updateSettingMock.mockImplementation(
       async (

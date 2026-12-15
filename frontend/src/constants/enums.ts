@@ -43,7 +43,7 @@ export function enumColor(
 export const CONTRACT_STATUS: EnumDict = {
   unsigned: { label: '未签约', color: 'default' },
   in_progress: { label: '执行中', color: 'processing' },
-  completed: { label: '已完工', color: 'success' },
+  completed: { label: '已竣工', color: 'success' },
   finalized: { label: '已完结', color: 'cyan' },
 };
 export const CONTRACT_STATUS_OPTIONS = toOptions(CONTRACT_STATUS);

@@ -21,7 +21,7 @@ interface AuthContextValue {
   canAdmin: boolean;
   /** 预留：后端尚未返回权限数组时保持 null，菜单默认全部可见（与旧版行为一致） */
   permissions: ModulePermission[] | null;
-  refreshUser: () => Promise<CurrentUser | null>;
+  refreshUser: (options?: { silent?: boolean }) => Promise<CurrentUser | null>;
   logout: () => Promise<void>;
   canAccessModule: (moduleKey: string) => boolean;
 }
@@ -44,8 +44,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const refreshUser = useCallback(async () => {
-    setLoading(true);
+  const refreshUser = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = options?.silent === true;
+    if (!silent) setLoading(true);
     try {
       const res = await queryCurrentUser();
       const nextUser = res.data ?? null;
@@ -62,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     } finally {
       if (mountedRef.current) {
-        setLoading(false);
+        if (!silent) setLoading(false);
         setInitialized(true);
       }
     }

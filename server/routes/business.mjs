@@ -31,6 +31,39 @@ const FILE_TAG_REF = {
 
 const CONTRACT_STATUS = ['unsigned', 'in_progress', 'completed', 'finalized'];
 
+/** 总包合同收款 / 销项开票合计（列表进度列与自动状态共用） */
+const MAIN_RECEIVED_AMT_SQL =
+  '(SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = t.id)';
+const MAIN_INVOICED_AMT_SQL =
+  '(SELECT COALESCE(SUM(io.inv_amt), 0) FROM invoice_out io WHERE io.main_contract_id = t.id)';
+/** 总包合同状态自动计算：未签约 → 已完结（收款=发票=结算金额） → 已竣工 → 执行中 */
+const MAIN_STATUS_SQL = `CASE
+  WHEN t.sign_date IS NULL THEN 'unsigned'
+  WHEN t.settle_amt > 0
+    AND ${MAIN_RECEIVED_AMT_SQL} = t.settle_amt
+    AND ${MAIN_INVOICED_AMT_SQL} = t.settle_amt THEN 'finalized'
+  WHEN t.finish_date IS NOT NULL THEN 'completed'
+  ELSE 'in_progress'
+END`;
+
+/** 分包合同付款 / 进项开票合计（列表进度列与自动状态共用） */
+const SUB_PAID_AMT_SQL =
+  '(SELECT COALESCE(SUM(p.pay_amt), 0) FROM payments p WHERE p.sub_contract_id = t.id)';
+const SUB_INVOICED_AMT_SQL =
+  '(SELECT COALESCE(SUM(ii.inv_amt), 0) FROM invoice_in ii WHERE ii.sub_contract_id = t.id)';
+/**
+ * 分包合同状态自动计算：未签约 → 已完结（付款=发票=结算金额） → 已竣工（以关联总包合同竣工日期为准）
+ * → 执行中
+ */
+const SUB_STATUS_SQL = `CASE
+  WHEN t.sign_date IS NULL THEN 'unsigned'
+  WHEN t.settle_amt > 0
+    AND ${SUB_PAID_AMT_SQL} = t.settle_amt
+    AND ${SUB_INVOICED_AMT_SQL} = t.settle_amt THEN 'finalized'
+  WHEN mc.finish_date IS NOT NULL THEN 'completed'
+  ELSE 'in_progress'
+END`;
+
 /** 各业务模块 CRUD 配置（moduleKey 与侧边导航、op_logs.module 一致） */
 const CONFIGS = [
   /* 1. 总包合同 main → main_contracts */
@@ -50,15 +83,10 @@ const CONFIGS = [
     ],
     // 合同维度的收款合计与销项开票合计（用于列表「收款」「开票」进度）
     extraColumns: [
-      {
-        alias: 'received_amt',
-        expr: '(SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = t.id)',
-      },
-      {
-        alias: 'invoiced_amt',
-        expr: '(SELECT COALESCE(SUM(io.inv_amt), 0) FROM invoice_out io WHERE io.main_contract_id = t.id)',
-      },
+      { alias: 'received_amt', expr: MAIN_RECEIVED_AMT_SQL },
+      { alias: 'invoiced_amt', expr: MAIN_INVOICED_AMT_SQL },
     ],
+    computedFields: [{ name: 'status', expr: MAIN_STATUS_SQL }],
     fields: [
       {
         name: 'org_id',
@@ -85,7 +113,7 @@ const CONFIGS = [
         name: 'status',
         label: '合同状态',
         type: 'enum',
-        default: 'unsigned',
+        computed: true,
         enumValues: CONTRACT_STATUS,
       },
       {
@@ -135,6 +163,16 @@ const CONFIGS = [
         columns: { org_short_name: 'o.short_name' },
       },
     ],
+    // 合同维度的付款合计、进项开票合计与担保摘要（用于列表「付款」「开票」「担保」列）
+    extraColumns: [
+      { alias: 'paid_amt', expr: SUB_PAID_AMT_SQL },
+      { alias: 'invoiced_amt', expr: SUB_INVOICED_AMT_SQL },
+      {
+        alias: 'bond_summary',
+        expr: "(SELECT GROUP_CONCAT(CONCAT(b.type, ':', b.status) ORDER BY b.type SEPARATOR ',') FROM bonds b WHERE b.id IN (SELECT MAX(b2.id) FROM bonds b2 WHERE b2.sub_contract_id = t.id AND b2.type IN ('performance', 'migrant_worker') GROUP BY b2.type))",
+      },
+    ],
+    computedFields: [{ name: 'status', expr: SUB_STATUS_SQL }],
     fields: [
       {
         name: 'org_id',
@@ -175,7 +213,7 @@ const CONFIGS = [
         name: 'status',
         label: '合同状态',
         type: 'enum',
-        default: 'unsigned',
+        computed: true,
         enumValues: CONTRACT_STATUS,
       },
       {
@@ -505,8 +543,27 @@ const CONFIGS = [
     table: 'bonds',
     labelField: 'type',
     orgField: 'org_id',
-    keywordColumns: ['t.issuer', 't.payee_acct_name', 't.payer_acct_name'],
+    keywordColumns: [
+      't.issuer',
+      't.payee_acct_name',
+      't.payer_acct_name',
+      'mc.contract_name',
+      'sc.contract_name',
+    ],
     orderBy: 't.id DESC',
+    // 方向筛选：上游=挂总包合同，下游=挂分包合同
+    extraWhere: (req) => {
+      const direction = req.query.direction;
+      if (direction === 'upstream') {
+        return { clauses: ['t.main_contract_id IS NOT NULL'] };
+      }
+      if (direction === 'downstream') {
+        return {
+          clauses: ['t.main_contract_id IS NULL', 't.sub_contract_id IS NOT NULL'],
+        };
+      }
+      return null;
+    },
     joins: [
       {
         sql: 'LEFT JOIN orgs o ON o.id = t.org_id',

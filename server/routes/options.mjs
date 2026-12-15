@@ -17,7 +17,7 @@ const OPTION_SQL = {
   'sub-contracts':
     'SELECT id AS value, contract_name AS label FROM sub_contracts ORDER BY id DESC',
   'file-modules':
-    'SELECT file_module AS value, description AS label FROM file_modules ORDER BY file_module ASC',
+    'SELECT file_module AS value, description AS label, host_scope FROM file_modules ORDER BY file_module ASC',
   'file-tags':
     'SELECT tag_key AS value, tag_name AS label FROM file_tags WHERE is_active = 1 ORDER BY sort_no ASC, tag_key ASC',
 };
