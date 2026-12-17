@@ -1,0 +1,777 @@
+import {
+  BookOutlined,
+  HistoryOutlined,
+  SwapOutlined,
+  UnorderedListOutlined,
+} from '@ant-design/icons';
+import type { DescriptionsProps, TableProps, TabsProps } from 'antd';
+import {
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Drawer,
+  Flex,
+  Popconfirm,
+  Row,
+  Space,
+  Spin,
+  Statistic,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
+import dayjs from 'dayjs';
+import type { FC, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { request } from '@/api/request';
+import OperationLogPanel, {
+  type OperationLogRow,
+} from '@/components/OperationLogPanel';
+import {
+  CONTRACT_STATUS,
+  type EnumDict,
+  enumColor,
+  enumText,
+  PAYMENT_STATUS,
+  RECEIPT_STATUS,
+} from '@/constants/enums';
+
+export type CashVariant = 'receipt' | 'payment';
+
+export interface CashContractInfo {
+  id: number;
+  contract_name: string;
+  status?: string | null;
+  contract_amt?: string | number | null;
+  settle_amt?: string | number | null;
+  settle_date?: string | null;
+  client_name?: string | null;
+  org_name?: string | null;
+  vendor_name?: string | null;
+  total_received?: string | number | null;
+  total_paid?: string | number | null;
+  [key: string]: unknown;
+}
+
+export interface CashRecordDetail {
+  id: number;
+  version: number;
+  org_name?: string | null;
+  main_contract_id?: number | null;
+  main_contract_name?: string | null;
+  sub_contract_id?: number | null;
+  sub_contract_name?: string | null;
+  apply_date?: string | null;
+  rec_date?: string | null;
+  pay_date?: string | null;
+  rec_amt?: string | number | null;
+  pay_amt?: string | number | null;
+  payer_name?: string | null;
+  payee_name?: string | null;
+  status: string;
+  acct_name?: string | null;
+  acct_no?: string | null;
+  acct_bank?: string | null;
+  remarks?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  contract?: CashContractInfo | null;
+  [key: string]: unknown;
+}
+
+export interface CashRecordDetailDrawerProps {
+  variant: CashVariant;
+  open: boolean;
+  record: CashRecordDetail | null;
+  onClose: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void | Promise<void>;
+  /** 在「收款记录 / 付款记录」中切换查看同一合同下的其它记录 */
+  onSelectRecord?: (record: CashRecordDetail) => void;
+}
+
+interface CashVariantConfig {
+  title: string;
+  apiBase: string;
+  contractTabLabel: string;
+  contractTabIcon: ReactNode;
+  recordsTabLabel: string;
+  recordsEmpty: string;
+  contractFilterKey: 'main_contract_id' | 'sub_contract_id';
+  contractNameKey: 'main_contract_name' | 'sub_contract_name';
+  amountKey: 'rec_amt' | 'pay_amt';
+  amountLabel: string;
+  bizDateKey: 'rec_date' | 'pay_date';
+  statusDict: EnumDict;
+  statusLabel: string;
+  totalKey: 'total_received' | 'total_paid';
+  totalLabel: string;
+  applyDateLabel: string;
+  bizDateLabel: string;
+  contractFieldLabel: string;
+  leftPartyLabel: string;
+  rightPartyLabel: string;
+  leftPartyOf: (
+    contract: CashContractInfo | null,
+    record: CashRecordDetail,
+  ) => string;
+  rightPartyOf: (
+    contract: CashContractInfo | null,
+    record: CashRecordDetail,
+  ) => string;
+  deleteTitle: string;
+  logFieldLabels: Record<string, string>;
+}
+
+const RECEIPT_LOG_FIELD_LABELS: Record<string, string> = {
+  id: 'ID',
+  org_id: '签约主体',
+  org_name: '签约主体',
+  main_contract_id: '关联总包合同',
+  main_contract_name: '关联总包合同',
+  apply_date: '请款日期',
+  rec_date: '实际到账日期',
+  rec_amt: '收款金额',
+  payer_name: '付款方名称',
+  payee_name: '收款方名称',
+  status: '收款状态',
+  acct_name: '收款账户名',
+  acct_no: '收款账号',
+  acct_bank: '开户银行',
+  remarks: '备注',
+  version: '版本',
+};
+
+const PAYMENT_LOG_FIELD_LABELS: Record<string, string> = {
+  id: 'ID',
+  org_id: '签约主体',
+  org_name: '签约主体',
+  sub_contract_id: '关联分包合同',
+  sub_contract_name: '关联分包合同',
+  pay_date: '实际付款日期',
+  pay_amt: '付款金额',
+  apply_date: '付款申请日期',
+  status: '付款状态',
+  payer_name: '付款方名称',
+  payee_name: '收款方名称',
+  acct_name: '收款账户名',
+  acct_no: '收款账号',
+  acct_bank: '开户银行',
+  remarks: '备注',
+  version: '版本',
+};
+
+const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
+  receipt: {
+    title: '收款详情',
+    apiBase: '/api/receive',
+    contractTabLabel: '总包合同信息',
+    contractTabIcon: <BookOutlined />,
+    recordsTabLabel: '收款记录',
+    recordsEmpty: '该总包合同暂无其它收款记录',
+    contractFilterKey: 'main_contract_id',
+    contractNameKey: 'main_contract_name',
+    amountKey: 'rec_amt',
+    amountLabel: '收款金额',
+    bizDateKey: 'rec_date',
+    statusDict: RECEIPT_STATUS,
+    statusLabel: '收款状态',
+    totalKey: 'total_received',
+    totalLabel: '累计收款',
+    applyDateLabel: '请款日期',
+    bizDateLabel: '到账日期',
+    contractFieldLabel: '关联总包合同',
+    leftPartyLabel: '发包单位',
+    rightPartyLabel: '承包单位',
+    leftPartyOf: (contract, record) =>
+      contract?.client_name || record.payer_name || '',
+    rightPartyOf: (contract, record) =>
+      contract?.org_name || record.payee_name || '',
+    deleteTitle: '确定删除该收款记录吗？',
+    logFieldLabels: RECEIPT_LOG_FIELD_LABELS,
+  },
+  payment: {
+    title: '付款详情',
+    apiBase: '/api/pay',
+    contractTabLabel: '分包合同信息',
+    contractTabIcon: <SwapOutlined />,
+    recordsTabLabel: '付款记录',
+    recordsEmpty: '该分包合同暂无其它付款记录',
+    contractFilterKey: 'sub_contract_id',
+    contractNameKey: 'sub_contract_name',
+    amountKey: 'pay_amt',
+    amountLabel: '付款金额',
+    bizDateKey: 'pay_date',
+    statusDict: PAYMENT_STATUS,
+    statusLabel: '付款状态',
+    totalKey: 'total_paid',
+    totalLabel: '累计付款',
+    applyDateLabel: '申请日期',
+    bizDateLabel: '付款日期',
+    contractFieldLabel: '关联分包合同',
+    leftPartyLabel: '签约主体',
+    rightPartyLabel: '分包单位',
+    leftPartyOf: (contract, record) =>
+      contract?.org_name || record.org_name || '',
+    rightPartyOf: (contract, record) =>
+      contract?.vendor_name || record.payee_name || '',
+    deleteTitle: '确定删除该付款记录吗？',
+    logFieldLabels: PAYMENT_LOG_FIELD_LABELS,
+  },
+};
+
+const AMOUNT_FORMATTER = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatCurrency(value: unknown): string {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '¥ 0.00';
+  const absText = AMOUNT_FORMATTER.format(Math.abs(num));
+  return num < 0 ? `¥ -${absText}` : `¥ ${absText}`;
+}
+
+function formatCurrencyOrDash(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '-';
+  return formatCurrency(num);
+}
+
+interface RatioBasis {
+  amount: number;
+  label: '合同额' | '结算额';
+  hint?: string;
+}
+
+const toDateKey = (value?: string | null): string => {
+  const matched = String(value ?? '').match(/^\d{4}-\d{2}-\d{2}/);
+  return matched ? matched[0] : '';
+};
+
+/**
+ * 行级占比基准：以合同结算日期为分界（含当天）。
+ * 结算日前按合同额，结算日及之后按结算额（结算额未填时分母缺失，不回退合同额）。
+ */
+function resolveRowAmountRatioBasis(
+  contract: CashContractInfo | null,
+  bizDate?: string | null,
+): RatioBasis {
+  const amountContract = Number(contract?.contract_amt) || 0;
+  const amountSettlement = Number(contract?.settle_amt) || 0;
+  const settlementKey = toDateKey(contract?.settle_date);
+  const bizKey = toDateKey(bizDate);
+  if (!settlementKey || !bizKey) {
+    return { amount: amountContract, label: '合同额' };
+  }
+  if (bizKey < settlementKey) {
+    return { amount: amountContract, label: '合同额', hint: '结算前 · ' };
+  }
+  return {
+    amount: Math.max(amountSettlement, 0),
+    label: '结算额',
+    hint: '结算日及之后 · ',
+  };
+}
+
+const RemarkValue: FC<{ value?: string | null }> = ({ value }) => {
+  if (!value?.trim()) {
+    return <>无备注</>;
+  }
+  return (
+    <Typography.Paragraph ellipsis={{ rows: 2, tooltip: value }}>
+      {value}
+    </Typography.Paragraph>
+  );
+};
+
+/** 金额面板：收/付款金额 + 状态 + 业务日期 + 占结算额/合同额比例 */
+const CashAmountPanel: FC<{
+  record: CashRecordDetail;
+  contract: CashContractInfo | null;
+  config: CashVariantConfig;
+  background: string;
+}> = ({ record, contract, config, background }) => {
+  const amount = Number(record[config.amountKey]) || 0;
+  const bizDateValue = record[config.bizDateKey] ?? record.apply_date;
+  const basis = resolveRowAmountRatioBasis(contract, bizDateValue);
+  const ratio = basis.amount > 0 ? (amount / basis.amount) * 100 : null;
+  const isOver = ratio !== null && Number(ratio.toFixed(2)) > 100;
+  const dateText = bizDateValue
+    ? dayjs(bizDateValue).format('YYYY-MM-DD')
+    : '-';
+  return (
+    <Card hoverable size="small" styles={{ root: { background } }}>
+      <Flex vertical align="center" gap="small">
+        <Flex align="center" justify="center" gap="small" wrap>
+          <Typography.Text strong>{config.amountLabel}</Typography.Text>
+          <Tag color={enumColor(config.statusDict, record.status)}>
+            {enumText(config.statusDict, record.status, record.status ?? '-')}
+          </Tag>
+        </Flex>
+        <Statistic value={amount} prefix="¥" precision={2} />
+        <Flex justify="center" align="center" wrap gap="middle">
+          <Typography.Text type="secondary">{dateText}</Typography.Text>
+          {ratio !== null ? (
+            <Tooltip
+              title={`${basis.hint ?? ''}占${basis.label} ${ratio.toFixed(2)}%（${formatCurrency(basis.amount)}）`}
+            >
+              <Typography.Text type={isOver ? 'danger' : 'secondary'}>
+                占{basis.label} {ratio.toFixed(2)}%
+              </Typography.Text>
+            </Tooltip>
+          ) : null}
+        </Flex>
+      </Flex>
+    </Card>
+  );
+};
+
+/** 所属合同信息卡片：合同名称/状态、金额与累计收付款、双方单位 */
+const ContractInfoCard: FC<{
+  contract: CashContractInfo | null;
+  contractName: string;
+  leftPartyName: string;
+  rightPartyName: string;
+  config: CashVariantConfig;
+}> = ({ contract, contractName, leftPartyName, rightPartyName, config }) => {
+  const totalValue = contract?.[config.totalKey];
+  const hasTotal =
+    totalValue !== null && totalValue !== undefined && totalValue !== '';
+  const items: DescriptionsProps['items'] = [
+    {
+      key: 'contract_name',
+      label: '合同名称',
+      span: 6,
+      children: (
+        <Space size={8} wrap>
+          <span>{contract?.contract_name || contractName || '-'}</span>
+          {contract?.status ? (
+            <Tag color={enumColor(CONTRACT_STATUS, contract.status)}>
+              {enumText(CONTRACT_STATUS, contract.status, contract.status)}
+            </Tag>
+          ) : null}
+        </Space>
+      ),
+    },
+    {
+      key: 'contract_amt',
+      label: '合同金额',
+      span: 2,
+      children: formatCurrencyOrDash(contract?.contract_amt),
+    },
+    {
+      key: 'settle_amt',
+      label: '结算金额',
+      span: 2,
+      children: contract?.settle_amt
+        ? formatCurrency(contract.settle_amt)
+        : '-',
+    },
+    {
+      key: 'total',
+      label: config.totalLabel,
+      span: 2,
+      children: hasTotal ? (
+        <Typography.Text strong>{formatCurrency(totalValue)}</Typography.Text>
+      ) : (
+        '-'
+      ),
+    },
+    {
+      key: 'left_party',
+      label: config.leftPartyLabel,
+      span: 3,
+      children: leftPartyName || '-',
+    },
+    {
+      key: 'right_party',
+      label: config.rightPartyLabel,
+      span: 3,
+      children: rightPartyName || '-',
+    },
+  ];
+  return (
+    <Card>
+      <Descriptions size="small" colon={false} column={6} items={items} />
+    </Card>
+  );
+};
+
+/** 收付款详情抽屉（收款 / 付款共用）：顶部金额卡片 + 合同信息 / 收付款记录 / 操作记录 */
+const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
+  variant,
+  open,
+  record,
+  onClose,
+  onEdit,
+  onDelete,
+  onSelectRecord,
+}) => {
+  const config = VARIANT_CONFIG[variant];
+  const { token } = theme.useToken();
+  const [activeTab, setActiveTab] = useState('contract');
+  const [contract, setContract] = useState<CashContractInfo | null>(null);
+  const [contractLoading, setContractLoading] = useState(false);
+  const [history, setHistory] = useState<CashRecordDetail[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [logs, setLogs] = useState<OperationLogRow[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const topRef = useRef<HTMLDivElement>(null);
+
+  const displayData = record;
+  const recordId = displayData?.id;
+  const recordVersion = displayData?.version;
+  const contractId = displayData ? displayData[config.contractFilterKey] : null;
+  const contractInfo =
+    contract &&
+    contractId !== null &&
+    contractId !== undefined &&
+    Number(contract.id) === Number(contractId)
+      ? contract
+      : null;
+
+  useEffect(() => {
+    if (!open) {
+      setActiveTab('contract');
+      setContract(null);
+      setHistory([]);
+      setLogs([]);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !recordId) return;
+    let cancelled = false;
+    setContractLoading(true);
+    request<{ success: boolean; data: CashRecordDetail }>(
+      `${config.apiBase}/${recordId}/detail`,
+      { method: 'GET' },
+    )
+      .then((res) => {
+        if (!cancelled) setContract(res.data?.contract ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setContract(null);
+      })
+      .finally(() => {
+        if (!cancelled) setContractLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, config.apiBase, recordId, recordVersion]);
+
+  useEffect(() => {
+    if (!open || !recordId) return;
+    let cancelled = false;
+    setLogsLoading(true);
+    request<{ success: boolean; data: OperationLogRow[] }>(
+      `${config.apiBase}/${recordId}/logs`,
+      { method: 'GET' },
+    )
+      .then((res) => {
+        if (!cancelled) setLogs(res.data ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setLogs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLogsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, config.apiBase, recordId, recordVersion]);
+
+  useEffect(() => {
+    if (!open || !contractId) return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    request<{ success: boolean; data: CashRecordDetail[] }>(config.apiBase, {
+      method: 'GET',
+      params: {
+        current: 1,
+        pageSize: 100,
+        [config.contractFilterKey]: contractId,
+      },
+    })
+      .then((res) => {
+        if (!cancelled) setHistory(res.data ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    config.apiBase,
+    config.contractFilterKey,
+    contractId,
+    recordVersion,
+  ]);
+
+  const contractName =
+    (displayData?.[config.contractNameKey] as string | null | undefined) ||
+    contractInfo?.contract_name ||
+    '';
+  const drawerTitle = contractName
+    ? `${contractName} — ${config.title}`
+    : config.title;
+
+  const leftPartyName = displayData
+    ? config.leftPartyOf(contractInfo, displayData)
+    : '';
+  const rightPartyName = displayData
+    ? config.rightPartyOf(contractInfo, displayData)
+    : '';
+
+  const accountText = displayData
+    ? [displayData.acct_name, displayData.acct_bank, displayData.acct_no]
+        .filter(Boolean)
+        .join(' · ') || '-'
+    : '-';
+
+  const topItems: DescriptionsProps['items'] = displayData
+    ? [
+        {
+          key: 'contract',
+          label: config.contractFieldLabel,
+          children: contractName || '-',
+        },
+        {
+          key: 'apply_date',
+          label: config.applyDateLabel,
+          children: displayData.apply_date ?? '-',
+        },
+        {
+          key: 'biz_date',
+          label: config.bizDateLabel,
+          children: displayData[config.bizDateKey] ?? '-',
+        },
+        {
+          key: 'payer',
+          label: '付款方',
+          children: displayData.payer_name || '-',
+        },
+        {
+          key: 'payee',
+          label: '收款方',
+          children: displayData.payee_name || '-',
+        },
+        {
+          key: 'account',
+          label: '收款账户',
+          children: accountText,
+        },
+        {
+          key: 'remarks',
+          label: '备注项',
+          children: <RemarkValue value={displayData.remarks} />,
+        },
+      ]
+    : [];
+
+  const historyColumns: TableProps<CashRecordDetail>['columns'] = [
+    {
+      title: config.applyDateLabel,
+      dataIndex: 'apply_date',
+      width: 150,
+      render: (value, row) => (
+        <Space size="small">
+          <span>{value || '-'}</span>
+          {row.id === displayData?.id ? <Tag>当前</Tag> : null}
+        </Space>
+      ),
+    },
+    {
+      title: config.bizDateLabel,
+      dataIndex: config.bizDateKey,
+      width: 110,
+      render: (value) => value || '-',
+    },
+    {
+      title: config.amountLabel,
+      dataIndex: config.amountKey,
+      width: 150,
+      align: 'right',
+      render: (value) => (
+        <Typography.Text strong>{formatCurrency(value)}</Typography.Text>
+      ),
+    },
+    {
+      title: config.statusLabel,
+      dataIndex: 'status',
+      width: 90,
+      render: (_, row) => (
+        <Tag color={enumColor(config.statusDict, row.status)}>
+          {enumText(config.statusDict, row.status, row.status ?? '-')}
+        </Tag>
+      ),
+    },
+    {
+      title: '备注',
+      dataIndex: 'remarks',
+      ellipsis: true,
+      render: (value) => value || '-',
+    },
+  ];
+
+  const tabItems: TabsProps['items'] = displayData
+    ? [
+        {
+          key: 'contract',
+          label: config.contractTabLabel,
+          icon: config.contractTabIcon,
+          children:
+            contractLoading && !contractInfo ? (
+              <Card>
+                <Flex justify="center" align="center">
+                  <Spin />
+                </Flex>
+              </Card>
+            ) : (
+              <ContractInfoCard
+                contract={contractInfo}
+                contractName={contractName}
+                leftPartyName={leftPartyName}
+                rightPartyName={rightPartyName}
+                config={config}
+              />
+            ),
+        },
+        {
+          key: 'history',
+          label: `${config.recordsTabLabel} (${history.length})`,
+          icon: <UnorderedListOutlined />,
+          children: (
+            <Card>
+              <Table<CashRecordDetail>
+                size="small"
+                rowKey="id"
+                columns={historyColumns}
+                dataSource={history}
+                loading={historyLoading}
+                pagination={false}
+                scroll={history.length > 8 ? { y: 300 } : undefined}
+                locale={{ emptyText: config.recordsEmpty }}
+                onRow={(row) => {
+                  const isCurrent = row.id === displayData.id;
+                  const canSelect = Boolean(onSelectRecord) && !isCurrent;
+                  return {
+                    onClick: () => {
+                      if (!canSelect) return;
+                      onSelectRecord?.(row);
+                      topRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    },
+                  };
+                }}
+              />
+            </Card>
+          ),
+        },
+        {
+          key: 'logs',
+          label: `操作记录 (${logs.length})`,
+          icon: <HistoryOutlined />,
+          children: (
+            <OperationLogPanel
+              logs={logs}
+              loading={logsLoading}
+              fieldLabels={config.logFieldLabels}
+            />
+          ),
+        },
+      ]
+    : [];
+
+  return (
+    <Drawer
+      title={drawerTitle}
+      open={open}
+      size="min(960px, 100vw)"
+      onClose={onClose}
+      destroyOnHidden
+      footer={
+        displayData ? (
+          <Flex align="center" justify="space-between" gap={12}>
+            <div>
+              {onDelete ? (
+                <Popconfirm
+                  title={config.deleteTitle}
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => onDelete()}
+                >
+                  <Button danger>删除</Button>
+                </Popconfirm>
+              ) : null}
+            </div>
+            <Space>
+              {onEdit ? (
+                <Button type="primary" onClick={onEdit}>
+                  编辑
+                </Button>
+              ) : null}
+              <Button onClick={onClose}>关闭</Button>
+            </Space>
+          </Flex>
+        ) : undefined
+      }
+    >
+      {displayData ? (
+        <Spin spinning={contractLoading && !contractInfo}>
+          <Flex vertical gap="middle">
+            <div ref={topRef}>
+              <Card>
+                <Row gutter={16}>
+                  <Col xs={24} sm={8}>
+                    <CashAmountPanel
+                      record={displayData}
+                      contract={contractInfo}
+                      config={config}
+                      background={
+                        variant === 'receipt'
+                          ? token.colorSuccessBg
+                          : token.colorInfoBg
+                      }
+                    />
+                  </Col>
+                  <Col xs={24} sm={16}>
+                    <Descriptions
+                      size="small"
+                      colon={false}
+                      column={1}
+                      items={topItems}
+                    />
+                  </Col>
+                </Row>
+              </Card>
+            </div>
+            <Tabs
+              activeKey={activeTab}
+              onChange={setActiveTab}
+              items={tabItems}
+            />
+          </Flex>
+        </Spin>
+      ) : null}
+    </Drawer>
+  );
+};
+
+export default CashRecordDetailDrawer;

@@ -142,7 +142,9 @@ const PersonalSettingsDrawer: FC<PersonalSettingsDrawerProps> = ({
           </Typography.Title>
           <Form<PasswordFormValues>
             form={form}
-            layout="vertical"
+            layout="horizontal"
+            labelCol={{ flex: '96px' }}
+            wrapperCol={{ flex: '1 1 0' }}
             autoComplete="off"
             requiredMark={false}
             onFinish={handleChangePassword}

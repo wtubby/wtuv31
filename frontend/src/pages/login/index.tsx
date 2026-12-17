@@ -106,7 +106,7 @@ const LoginPage: FC = () => {
         ) : null}
         <Form<LoginFormValues>
           name="login"
-          layout="vertical"
+          layout="horizontal"
           size="large"
           onFinish={handleFinish}
           autoComplete="off"

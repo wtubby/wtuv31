@@ -312,7 +312,9 @@ const RECEIVE_COLUMNS: TableProps<RelatedRow>['columns'] = [
           ) : null}
           {record.acct_no ? (
             <Typography.Text type="secondary" ellipsis>
-              {record.acct_no}
+              {String(record.acct_no).length > 4
+                ? `尾号 ${String(record.acct_no).slice(-4)}`
+                : String(record.acct_no)}
             </Typography.Text>
           ) : null}
         </Flex>

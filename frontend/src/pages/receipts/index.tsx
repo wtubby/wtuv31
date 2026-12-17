@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Tag } from 'antd';
+import { Flex, Tag, Tooltip, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type {
   CrudFieldConfig,
@@ -25,67 +25,68 @@ interface ReceiptRow {
   rec_amt: string;
   payer_name: string;
   payee_name: string;
+  acct_name?: string | null;
+  acct_no?: string | null;
+  acct_bank?: string | null;
   status: string;
   remarks?: string | null;
   [key: string]: any;
 }
 
 const fields: CrudFieldConfig[] = [
+  // 第一行：请款日期 / 实际到账日期（收款状态由日期自动判定，不在表单中编辑）
+  {
+    name: 'apply_date',
+    label: '请款日期',
+    type: 'date',
+    required: true,
+  },
+  { name: 'rec_date', label: '到账日期', type: 'date' },
+  // 第二行：关联总包合同独占一行；选择后自动带出双方单位、合同金额与承包单位账号
   {
     name: 'main_contract_id',
-    label: '关联总包合同',
+    label: '总包合同',
     type: 'select',
     required: true,
     optionsUrl: '/api/options/main-contracts',
-    // 选择合同后带出默认付款方（发包单位）与收款方（我方签约主体），仍可修改
-    fillFromOption: {
-      payer_name: 'client_name',
-      payee_name: 'org_name',
-    },
     // 更换合同时清空已选的收款账号，重新从新组织的账号中选择
     clearOnChange: ['account_picker', 'acct_name', 'acct_no', 'acct_bank'],
+    span: 24,
   },
-  {
-    // 签约主体不用选择，选择总包合同后自动带出（不提交，由后端按合同带出）
-    name: 'org_id',
-    label: '签约主体',
-    type: 'display',
-    optionsUrl: '/api/options/main-contracts',
-    displayFrom: { field: 'main_contract_id', textKey: 'org_name' },
-  },
-  { name: 'apply_date', label: '请款日期', type: 'date', required: true },
-  { name: 'rec_date', label: '实际到账日期', type: 'date' },
-  { name: 'rec_amt', label: '收款金额', type: 'decimal', required: true },
+  // 第三行：发包单位 / 承包单位（只读，由所选总包合同自动带出）
   {
     name: 'payer_name',
-    label: '付款方名称',
-    type: 'text',
-    required: true,
-    maxLength: 200,
-    placeholder: '选择合同后自动带出，可修改',
+    label: '发包单位',
+    type: 'display',
+    optionsUrl: '/api/options/main-contracts',
+    displayFrom: { field: 'main_contract_id', textKey: 'client_name' },
+    placeholder: '选择合同后自动带出',
   },
   {
     name: 'payee_name',
-    label: '收款方名称',
-    type: 'text',
-    required: true,
-    maxLength: 200,
-    placeholder: '选择合同后自动带出，可修改',
+    label: '承包单位',
+    type: 'display',
+    optionsUrl: '/api/options/main-contracts',
+    displayFrom: { field: 'main_contract_id', textKey: 'org_name' },
+    placeholder: '选择合同后自动带出',
   },
+  // 第四行：收款金额 / 合同金额（自动带出，只读）
+  { name: 'rec_amt', label: '收款金额', type: 'decimal', required: true },
   {
-    name: 'status',
-    label: '收款状态',
-    type: 'select',
-    defaultValue: 'applied',
-    options: RECEIPT_STATUS_OPTIONS,
+    name: 'contract_amt',
+    label: '合同金额',
+    type: 'display',
+    optionsUrl: '/api/options/main-contracts',
+    displayFrom: { field: 'main_contract_id', textKey: 'contract_amt' },
+    placeholder: '选择合同后自动带出',
   },
+  // 下方：列出所选合同承包单位（我方签约主体）的银行账户供选择
   {
-    // 仅辅助选择：加载我方签约主体（所选合同所属组织）的正常账号，选中后填充账户信息
     name: 'account_picker',
-    label: '选择收款账号',
+    label: '收款账户',
     type: 'select',
     optionsUrlTemplate: '/api/options/org-accounts/{main_contract_id}',
-    placeholder: '选择我方签约主体账号自动填充',
+    placeholder: '选择银行账户自动填充',
     fillFromOption: {
       acct_name: 'acct_name',
       acct_no: 'acct_no',
@@ -94,7 +95,7 @@ const fields: CrudFieldConfig[] = [
     notSubmit: true,
     span: 24,
   },
-  { name: 'acct_name', label: '收款账户名', type: 'text', maxLength: 200 },
+  { name: 'acct_name', label: '账户名称', type: 'text', maxLength: 200 },
   { name: 'acct_no', label: '收款账号', type: 'text', maxLength: 30 },
   { name: 'acct_bank', label: '开户银行', type: 'text', maxLength: 200 },
   {
@@ -142,53 +143,26 @@ const ReceivePage: React.FC = () => {
 
   const columns: ProColumns<ReceiptRow>[] = [
     {
+      title: '请款日期',
+      dataIndex: 'apply_date',
+      width: 100,
+      sorter: true,
+      search: false,
+      render: (_, record) => record.apply_date ?? '-',
+    },
+    {
       title: '到账日期',
       dataIndex: 'rec_date',
-      width: 94,
+      width: 100,
       sorter: true,
       search: false,
       render: (_, record) => record.rec_date ?? '-',
     },
     {
-      title: '关联总包合同',
-      dataIndex: 'main_contract_name',
-      search: false,
-      render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ padding: 0, textAlign: 'left', whiteSpace: 'normal' }}
-          onClick={() => setDetail(record)}
-        >
-          {record.main_contract_name || '-'}
-        </Button>
-      ),
-    },
-    {
-      title: '付款方名称',
-      dataIndex: 'payer_name',
-      width: 200,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '收款方名称',
-      dataIndex: 'payee_name',
-      width: 200,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '收款金额',
-      dataIndex: 'rec_amt',
-      width: 110,
-      search: false,
-      align: 'right',
-    },
-    {
       title: '收款状态',
       dataIndex: 'status',
-      width: 88,
+      align: 'center',
+      width: 80,
       render: (_, record) => (
         <Tag color={enumColor(RECEIPT_STATUS, record.status)}>
           {enumText(RECEIPT_STATUS, record.status, record.status)}
@@ -196,18 +170,79 @@ const ReceivePage: React.FC = () => {
       ),
     },
     {
-      title: '请款日期',
-      dataIndex: 'apply_date',
-      width: 96,
+      title: '总包合同',
+      dataIndex: 'main_contract_name',
       search: false,
-      render: (_, record) => record.apply_date ?? '-',
+      render: (_, record) => (
+        <Typography.Link
+          style={{ whiteSpace: 'normal', textAlign: 'left' }}
+          onClick={() => setDetail(record)}
+        >
+          {record.main_contract_name || '-'}
+        </Typography.Link>
+      ),
     },
     {
-      title: '签约主体',
-      dataIndex: 'org_name',
-      width: 150,
+      title: '付款方',
+      dataIndex: 'payer_name',
+      width: 240,
       search: false,
       ellipsis: true,
+    },
+    {
+      title: '收款方',
+      dataIndex: 'payee_name',
+      width: 240,
+      search: false,
+      ellipsis: true,
+    },
+    {
+      title: '金额',
+      dataIndex: 'rec_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+    },
+    {
+      title: '收款账户',
+      dataIndex: 'acct_name',
+      width: 240,
+      search: false,
+      render: (_, record) => {
+        const { acct_name, acct_no, acct_bank } = record;
+        if (!acct_name && !acct_no && !acct_bank) return '-';
+        // 列表账号只显示后 4 位，开户银行与账号同一行展示，完整信息放在悬浮提示中
+        const acctNoText = acct_no
+          ? acct_no.length > 4
+            ? `尾号 ${acct_no.slice(-4)}`
+            : acct_no
+          : '';
+        const accountLine = [acct_bank, acctNoText].filter(Boolean).join(' · ');
+        return (
+          <Tooltip
+            title={
+              <Flex vertical gap={2}>
+                <span>收款账户名：{acct_name || '-'}</span>
+                <span>开户银行：{acct_bank || '-'}</span>
+                <span>收款账号：{acct_no || '-'}</span>
+              </Flex>
+            }
+          >
+            <Flex vertical style={{ minWidth: 0 }}>
+              <Typography.Text ellipsis>{acct_name || '-'}</Typography.Text>
+              {accountLine ? (
+                <Typography.Text
+                  type="secondary"
+                  ellipsis
+                  style={{ fontSize: 12 }}
+                >
+                  {accountLine}
+                </Typography.Text>
+              ) : null}
+            </Flex>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '备注',
@@ -226,7 +261,9 @@ const ReceivePage: React.FC = () => {
         apiBase="/api/receive"
         columns={columns}
         fields={fields}
-        scrollX={1300}
+        formMode="drawer"
+        modalWidth={900}
+        scrollX={1390}
         hideActionColumn
         toolbarFilters={toolbarFilters}
         emptyText={{
@@ -244,6 +281,7 @@ const ReceivePage: React.FC = () => {
         onClose={() => setDetail(null)}
         onEdit={handleDetailEdit}
         onDelete={handleDetailDelete}
+        onSelectRecord={(next) => setDetail(next as ReceiptRow)}
       />
     </>
   );

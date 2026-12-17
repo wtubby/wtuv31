@@ -1,11 +1,20 @@
 import type { TableProps } from 'antd';
-import { Alert, App, Button, Checkbox, Modal, Table, Typography } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Drawer,
+  Flex,
+  Table,
+  Typography,
+} from 'antd';
 import type { FC } from 'react';
 import { useEffect, useState } from 'react';
 import { queryUserPermissions, updateUserPermissions } from '@/api/users';
 import type { ModuleItem, UserItem } from '../data';
 
-interface PermissionModalProps {
+interface PermissionDrawerProps {
   open: boolean;
   user: UserItem | null;
   modules: ModuleItem[];
@@ -20,7 +29,7 @@ interface PermissionRow {
   canEdit: boolean;
 }
 
-const PermissionModal: FC<PermissionModalProps> = ({
+const PermissionDrawer: FC<PermissionDrawerProps> = ({
   open,
   user,
   modules,
@@ -150,22 +159,22 @@ const PermissionModal: FC<PermissionModalProps> = ({
   ];
 
   return (
-    <Modal
+    <Drawer
       title={
         user ? `权限设置 - ${user.full_name}（${user.username}）` : '权限设置'
       }
       open={open}
-      width={540}
-      onCancel={onClose}
+      size={560}
+      onClose={onClose}
       destroyOnHidden
-      footer={[
-        <Button key="cancel" onClick={onClose}>
-          取消
-        </Button>,
-        <Button key="save" type="primary" loading={saving} onClick={handleSave}>
-          保存
-        </Button>,
-      ]}
+      footer={
+        <Flex justify="flex-end" gap={8}>
+          <Button onClick={onClose}>取消</Button>
+          <Button type="primary" loading={saving} onClick={handleSave}>
+            保存
+          </Button>
+        </Flex>
+      }
     >
       {user?.role === 'admin' && (
         <Alert
@@ -189,8 +198,8 @@ const PermissionModal: FC<PermissionModalProps> = ({
       >
         勾选“编辑”会自动授予“查看”；取消“查看”会同时取消“编辑”。
       </Typography.Text>
-    </Modal>
+    </Drawer>
   );
 };
 
-export default PermissionModal;
+export default PermissionDrawer;

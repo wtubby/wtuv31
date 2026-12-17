@@ -161,13 +161,23 @@ function renderSettingControl(setting: SettingItem) {
     if (setting.setting_key === 'upload_max_size_mb') {
       return (
         <Flex align="center" gap="small">
-          <InputNumber min={0} placeholder="请输入数字" style={{ flex: 1 }} />
+          <InputNumber
+            controls={false}
+            min={0}
+            placeholder="请输入数字"
+            style={{ flex: 1 }}
+          />
           <Typography.Text type="secondary">MB</Typography.Text>
         </Flex>
       );
     }
     return (
-      <InputNumber min={0} placeholder="请输入数字" style={{ width: '100%' }} />
+      <InputNumber
+        controls={false}
+        min={0}
+        placeholder="请输入数字"
+        style={{ width: '100%' }}
+      />
     );
   }
 
@@ -378,47 +388,52 @@ const SystemPage: React.FC = () => {
   }
 
   return (
-    <Row gutter={[16, 16]} align="top">
-      <Col xs={24} sm={6} lg={5} xl={4}>
-        <Card styles={{ body: { padding: 8 } }}>
-          <Menu
-            mode="inline"
-            selectedKeys={[currentKey]}
-            items={menuItems}
-            onClick={({ key }) => setActiveKey(key)}
-            style={{ borderInlineEnd: 0 }}
-          />
-        </Card>
-      </Col>
-      <Col xs={24} sm={18} lg={19} xl={20}>
-        {selectedGroup ? (
-          <Card
-            title={
-              <Space size={8}>
-                {selectedGroup.icon}
-                <span>{selectedGroup.label}</span>
-              </Space>
-            }
-          >
-            <Flex vertical gap="middle">
-              <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-                {selectedGroup.description}
-              </Typography.Paragraph>
-              <Divider style={{ margin: 0 }} />
-              <SettingGroupForm
-                key={selectedGroup.key}
-                settings={selectedGroup.items}
-                onSaved={handleSaved}
-              />
-            </Flex>
+    <Flex vertical gap="middle">
+      <Typography.Title level={4} style={{ margin: 0 }}>
+        系统设置
+      </Typography.Title>
+      <Row gutter={[16, 16]} align="top">
+        <Col xs={24} sm={6} lg={5} xl={4}>
+          <Card styles={{ body: { padding: 8 } }}>
+            <Menu
+              mode="inline"
+              selectedKeys={[currentKey]}
+              items={menuItems}
+              onClick={({ key }) => setActiveKey(key)}
+              style={{ borderInlineEnd: 0 }}
+            />
           </Card>
-        ) : (
-          <Card>
-            <Empty description="请选择左侧设置分类" />
-          </Card>
-        )}
-      </Col>
-    </Row>
+        </Col>
+        <Col xs={24} sm={18} lg={19} xl={20}>
+          {selectedGroup ? (
+            <Card
+              title={
+                <Space size={8}>
+                  {selectedGroup.icon}
+                  <span>{selectedGroup.label}</span>
+                </Space>
+              }
+            >
+              <Flex vertical gap="middle">
+                <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+                  {selectedGroup.description}
+                </Typography.Paragraph>
+                <Divider style={{ margin: 0 }} />
+                <SettingGroupForm
+                  key={selectedGroup.key}
+                  settings={selectedGroup.items}
+                  onSaved={handleSaved}
+                />
+              </Flex>
+            </Card>
+          ) : (
+            <Card>
+              <Empty description="请选择左侧设置分类" />
+            </Card>
+          )}
+        </Col>
+      </Row>
+    </Flex>
   );
 };
 

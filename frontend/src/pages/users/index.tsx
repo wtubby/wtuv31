@@ -1,10 +1,9 @@
-import { PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
 import {
   App,
   Button,
   Flex,
-  Form,
   Input,
   Popconfirm,
   Select,
@@ -14,7 +13,7 @@ import {
   Typography,
 } from 'antd';
 import type { FC } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deleteUser, queryUserMeta, queryUsers, updateUser } from '@/api/users';
 import {
   DATA_SCOPE,
@@ -25,16 +24,9 @@ import {
   USER_STATUS_OPTIONS,
 } from '@/constants/enums';
 import { useAuth } from '@/stores/authStore';
-import PermissionModal from './components/PermissionModal';
-import UserFormModal from './components/UserFormModal';
+import PermissionDrawer from './components/PermissionDrawer';
+import UserFormDrawer from './components/UserFormDrawer';
 import type { ModuleItem, OrgOption, RoleOption, UserItem } from './data';
-
-interface SearchValues {
-  keyword?: string;
-  role?: string;
-  status?: string;
-  org_id?: number;
-}
 
 interface QueryState {
   current: number;
@@ -48,7 +40,6 @@ interface QueryState {
 const UsersPage: FC = () => {
   const { message } = App.useApp();
   const { user: currentUser } = useAuth();
-  const [form] = Form.useForm<SearchValues>();
   const [roles, setRoles] = useState<RoleOption[]>([]);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const [modules, setModules] = useState<ModuleItem[]>([]);
@@ -56,12 +47,14 @@ const UsersPage: FC = () => {
     current: 1,
     pageSize: 10,
   });
+  const [keyword, setKeyword] = useState('');
   const [rows, setRows] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserItem | null>(null);
   const [permissionUser, setPermissionUser] = useState<UserItem | null>(null);
+  const keywordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     queryUserMeta()
@@ -95,28 +88,36 @@ const UsersPage: FC = () => {
     };
   }, [params]);
 
+  useEffect(
+    () => () => {
+      if (keywordTimer.current) clearTimeout(keywordTimer.current);
+    },
+    [],
+  );
+
+  // 关键字防抖 300ms 后自动查询
+  const handleKeywordChange = (value: string) => {
+    setKeyword(value);
+    if (keywordTimer.current) clearTimeout(keywordTimer.current);
+    keywordTimer.current = setTimeout(() => {
+      setParams((prev) => ({
+        ...prev,
+        current: 1,
+        keyword: value.trim() || undefined,
+      }));
+    }, 300);
+  };
+
+  const setFilter = (patch: Partial<QueryState>) => {
+    setParams((prev) => ({ ...prev, current: 1, ...patch }));
+  };
+
   const currentUserId = currentUser?.userid;
 
   const roleLabelMap = useMemo(
     () => new Map(roles.map((item) => [item.value, item.label])),
     [roles],
   );
-
-  const handleSearch = (values: SearchValues) => {
-    setParams({
-      current: 1,
-      pageSize: params.pageSize,
-      keyword: values.keyword?.trim() || undefined,
-      role: values.role || undefined,
-      status: values.status || undefined,
-      org_id: values.org_id,
-    });
-  };
-
-  const handleReset = () => {
-    form.resetFields();
-    setParams({ current: 1, pageSize: params.pageSize });
-  };
 
   const reload = useCallback(() => {
     setParams((prev) => ({ ...prev }));
@@ -269,52 +270,40 @@ const UsersPage: FC = () => {
           新建用户
         </Button>
       </Flex>
-      <Form<SearchValues>
-        form={form}
-        layout="inline"
-        onFinish={handleSearch}
-        style={{ rowGap: 12 }}
-      >
-        <Form.Item name="keyword" label="关键字">
-          <Input
-            allowClear
-            placeholder="用户名 / 姓名"
-            style={{ width: 180 }}
-          />
-        </Form.Item>
-        <Form.Item name="role" label="角色">
-          <Select
-            allowClear
-            placeholder="全部"
-            options={roles}
-            style={{ width: 130 }}
-          />
-        </Form.Item>
-        <Form.Item name="org_id" label="所属组织">
-          <Select
-            allowClear
-            placeholder="全部"
-            options={orgs}
-            style={{ width: 200 }}
-          />
-        </Form.Item>
-        <Form.Item name="status" label="状态">
-          <Select
-            allowClear
-            placeholder="全部"
-            options={USER_STATUS_OPTIONS}
-            style={{ width: 110 }}
-          />
-        </Form.Item>
-        <Form.Item>
-          <Space>
-            <Button type="primary" htmlType="submit">
-              查询
-            </Button>
-            <Button onClick={handleReset}>重置</Button>
-          </Space>
-        </Form.Item>
-      </Form>
+      <Flex gap={12} wrap="wrap" align="center">
+        <Select
+          allowClear
+          placeholder="角色"
+          value={params.role}
+          onChange={(value) => setFilter({ role: value })}
+          options={roles}
+          style={{ width: 130 }}
+        />
+        <Select
+          allowClear
+          placeholder="所属组织"
+          value={params.org_id}
+          onChange={(value) => setFilter({ org_id: value })}
+          options={orgs}
+          style={{ width: 200 }}
+        />
+        <Select
+          allowClear
+          placeholder="状态"
+          value={params.status}
+          onChange={(value) => setFilter({ status: value })}
+          options={USER_STATUS_OPTIONS}
+          style={{ width: 110 }}
+        />
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="搜索用户名 / 姓名"
+          value={keyword}
+          onChange={(event) => handleKeywordChange(event.target.value)}
+          style={{ width: 220 }}
+        />
+      </Flex>
       <Table<UserItem>
         rowKey="id"
         loading={loading}
@@ -331,7 +320,7 @@ const UsersPage: FC = () => {
             setParams((prev) => ({ ...prev, current, pageSize })),
         }}
       />
-      <UserFormModal
+      <UserFormDrawer
         open={formOpen}
         user={editingUser}
         roles={roles}
@@ -342,7 +331,7 @@ const UsersPage: FC = () => {
           reload();
         }}
       />
-      <PermissionModal
+      <PermissionDrawer
         open={Boolean(permissionUser)}
         user={permissionUser}
         modules={modules}

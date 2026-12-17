@@ -19,6 +19,8 @@ export interface DetailDrawerProps<T> {
   column?: DescriptionsProps['column'];
   /** Descriptions 是否带边框，默认 true */
   bordered?: boolean;
+  /** 基本信息下方的自定义内容（如关联列表、账号管理等） */
+  children?: ReactNode;
 }
 
 /** 通用详情抽屉：以 Descriptions 展示单条记录，可选底部编辑/删除操作 */
@@ -35,6 +37,7 @@ function DetailDrawer<T>({
   deleteTitle,
   column = 1,
   bordered = true,
+  children,
 }: DetailDrawerProps<T>) {
   const hasActions = Boolean(onEdit || onDelete);
   return (
@@ -74,12 +77,15 @@ function DetailDrawer<T>({
       }
     >
       {record ? (
-        <Descriptions
-          column={column}
-          bordered={bordered}
-          size="small"
-          items={items(record)}
-        />
+        <Flex vertical gap={16}>
+          <Descriptions
+            column={column}
+            bordered={bordered}
+            size="small"
+            items={items(record)}
+          />
+          {children}
+        </Flex>
       ) : null}
     </Drawer>
   );

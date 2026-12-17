@@ -1,18 +1,18 @@
+import { SearchOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
 import {
   Button,
   DatePicker,
+  Drawer,
   Flex,
-  Form,
   Input,
-  Modal,
   Select,
-  Space,
   Table,
+  Tag,
   Typography,
 } from 'antd';
 import type { Dayjs } from 'dayjs';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request } from '@/api/request';
 import {
   enumText,
@@ -36,13 +36,6 @@ interface LogRow {
   [key: string]: any;
 }
 
-interface LogSearchValues {
-  keyword?: string;
-  module?: string;
-  action?: string;
-  dateRange?: [Dayjs | null, Dayjs | null] | null;
-}
-
 interface LogQueryParams {
   current: number;
   pageSize: number;
@@ -51,6 +44,29 @@ interface LogQueryParams {
   action?: string;
   start_date?: string;
   end_date?: string;
+}
+
+const ACTION_TAG_COLOR: Record<string, string> = {
+  create: 'success',
+  update: 'processing',
+  delete: 'error',
+  login: 'blue',
+  logout: 'default',
+  export: 'cyan',
+  import: 'purple',
+  batch_update: 'processing',
+  batch_delete: 'error',
+};
+
+interface ChangeEntry {
+  label: string;
+  text: string;
+}
+
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
 }
 
 function formatChanges(changes: unknown): string {
@@ -67,16 +83,62 @@ function formatChanges(changes: unknown): string {
   return JSON.stringify(changes, null, 2);
 }
 
+/** 解析变更内容：{ 字段: { before, after } } 解析为字段差异，其余作为快照 */
+function parseChanges(changes: unknown): {
+  entries: ChangeEntry[];
+  raw: string;
+} {
+  const raw = formatChanges(changes);
+  if (changes === null || changes === undefined || changes === '') {
+    return { entries: [], raw };
+  }
+  let value: unknown = changes;
+  if (typeof changes === 'string') {
+    try {
+      value = JSON.parse(changes);
+    } catch {
+      return { entries: [], raw };
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { entries: [], raw };
+  }
+  const entries: ChangeEntry[] = [];
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'id') continue;
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      if ('before' in obj || 'after' in obj) {
+        entries.push({
+          label: key,
+          text: `${formatValue(obj.before)} → ${formatValue(obj.after)}`,
+        });
+        continue;
+      }
+      if ('changed' in obj) {
+        entries.push({ label: key, text: '已修改' });
+        continue;
+      }
+    }
+    entries.push({ label: key, text: formatValue(val) });
+  }
+  return { entries, raw };
+}
+
 const LogPage: React.FC = () => {
-  const [form] = Form.useForm<LogSearchValues>();
   const [params, setParams] = useState<LogQueryParams>({
     current: 1,
     pageSize: 10,
   });
+  const [keyword, setKeyword] = useState('');
+  const [dateRange, setDateRange] = useState<
+    [Dayjs | null, Dayjs | null] | null
+  >(null);
   const [rows, setRows] = useState<LogRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<LogRow | null>(null);
+  const keywordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,54 +165,128 @@ const LogPage: React.FC = () => {
     };
   }, [params]);
 
-  const handleSearch = (values: LogSearchValues) => {
-    const [start, end] = values.dateRange ?? [];
-    setParams({
-      current: 1,
-      pageSize: params.pageSize,
-      keyword: values.keyword?.trim() || undefined,
-      module: values.module || undefined,
-      action: values.action || undefined,
+  useEffect(
+    () => () => {
+      if (keywordTimer.current) clearTimeout(keywordTimer.current);
+    },
+    [],
+  );
+
+  const setFilter = (patch: Partial<LogQueryParams>) => {
+    setParams((prev) => ({ ...prev, current: 1, ...patch }));
+  };
+
+  const handleKeywordChange = (value: string) => {
+    setKeyword(value);
+    if (keywordTimer.current) clearTimeout(keywordTimer.current);
+    keywordTimer.current = setTimeout(() => {
+      setFilter({ keyword: value.trim() || undefined });
+    }, 300);
+  };
+
+  const handleDateRangeChange = (
+    dates: [Dayjs | null, Dayjs | null] | null,
+  ) => {
+    setDateRange(dates);
+    const [start, end] = dates ?? [];
+    setFilter({
       start_date: start ? start.format('YYYY-MM-DD') : undefined,
       end_date: end ? end.format('YYYY-MM-DD') : undefined,
     });
   };
 
-  const handleReset = () => {
-    form.resetFields();
-    setParams({ current: 1, pageSize: params.pageSize });
-  };
-
   const columns: TableProps<LogRow>['columns'] = [
     {
-      title: '时间',
-      dataIndex: 'created_at',
-      width: 175,
-      render: (_, record) => record.created_at ?? '-',
+      title: '对象',
+      dataIndex: 'record_label',
+      width: 220,
+      render: (_, record) => {
+        const target = record.record_label
+          ? `${record.record_label} (#${record.record_id})`
+          : `#${record.record_id}`;
+        return (
+          <Flex vertical gap={2}>
+            <span>{enumText(LOG_MODULE, record.module, record.module)}</span>
+            <Typography.Text
+              type="secondary"
+              ellipsis={{ tooltip: target }}
+              style={{ fontSize: 12 }}
+            >
+              {target}
+            </Typography.Text>
+          </Flex>
+        );
+      },
     },
     {
-      title: '模块',
-      dataIndex: 'module',
-      width: 110,
-      render: (_, record) => enumText(LOG_MODULE, record.module, record.module),
-    },
-    {
-      title: '操作',
+      title: '操作类型',
       dataIndex: 'action',
       width: 100,
-      render: (_, record) => enumText(LOG_ACTION, record.action, record.action),
+      render: (_, record) => (
+        <Tag color={ACTION_TAG_COLOR[record.action] ?? 'default'}>
+          {enumText(LOG_ACTION, record.action, record.action)}
+        </Tag>
+      ),
     },
     {
-      title: '记录',
-      dataIndex: 'record_label',
-      width: 200,
-      ellipsis: true,
-      render: (_, record) => record.record_label || `#${record.record_id}`,
-    },
-    {
-      title: '记录ID',
-      dataIndex: 'record_id',
-      width: 90,
+      title: '变更内容',
+      dataIndex: 'changes',
+      render: (_, record) => {
+        if (!record.changes) {
+          return '-';
+        }
+        const { entries, raw } = parseChanges(record.changes);
+        if (entries.length === 0) {
+          return (
+            <Flex align="center" gap={8}>
+              <Typography.Text
+                type="secondary"
+                ellipsis={{ tooltip: raw }}
+                style={{ maxWidth: 420 }}
+              >
+                {raw.replace(/\s+/g, ' ')}
+              </Typography.Text>
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0 }}
+                onClick={() => setDetail(record)}
+              >
+                查看
+              </Button>
+            </Flex>
+          );
+        }
+        return (
+          <Flex vertical gap={2}>
+            {entries.slice(0, 3).map((item) => (
+              <Typography.Text
+                key={item.label}
+                ellipsis={{ tooltip: `${item.label}：${item.text}` }}
+                style={{ maxWidth: 480 }}
+              >
+                <Typography.Text strong>{item.label}</Typography.Text>：
+                {item.text}
+              </Typography.Text>
+            ))}
+            <Flex align="center" gap={8}>
+              {entries.length > 3 ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  共 {entries.length} 项变更
+                </Typography.Text>
+              ) : null}
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0 }}
+                onClick={() => setDetail(record)}
+              >
+                查看
+              </Button>
+            </Flex>
+          </Flex>
+        );
+      },
     },
     {
       title: '操作人',
@@ -159,17 +295,10 @@ const LogPage: React.FC = () => {
       render: (_, record) => record.operator_name || '-',
     },
     {
-      title: '变更内容',
-      dataIndex: 'changes',
-      width: 110,
-      render: (_, record) =>
-        record.changes ? (
-          <Button type="link" size="small" onClick={() => setDetail(record)}>
-            查看
-          </Button>
-        ) : (
-          '-'
-        ),
+      title: '操作时间',
+      dataIndex: 'created_at',
+      width: 170,
+      render: (_, record) => record.created_at ?? '-',
     },
   ];
 
@@ -178,53 +307,49 @@ const LogPage: React.FC = () => {
       <Typography.Title level={4} style={{ margin: 0 }}>
         日志设置
       </Typography.Title>
-      <Form<LogSearchValues>
-        form={form}
-        layout="inline"
-        onFinish={handleSearch}
-        style={{ rowGap: 12 }}
-      >
-        <Form.Item name="keyword" label="关键字">
-          <Input
-            allowClear
-            placeholder="记录标识 / 操作人 / 记录ID"
-            style={{ width: 220 }}
-          />
-        </Form.Item>
-        <Form.Item name="module" label="模块">
-          <Select
-            allowClear
-            placeholder="全部"
-            options={LOG_MODULE_OPTIONS}
-            style={{ width: 140 }}
-          />
-        </Form.Item>
-        <Form.Item name="action" label="操作">
-          <Select
-            allowClear
-            placeholder="全部"
-            options={LOG_ACTION_OPTIONS}
-            style={{ width: 130 }}
-          />
-        </Form.Item>
-        <Form.Item name="dateRange" label="时间范围">
-          <DatePicker.RangePicker allowClear />
-        </Form.Item>
-        <Form.Item>
-          <Space>
-            <Button type="primary" htmlType="submit">
-              查询
-            </Button>
-            <Button onClick={handleReset}>重置</Button>
-          </Space>
-        </Form.Item>
-      </Form>
+      <Flex gap={12} wrap="wrap" align="center">
+        <Select
+          allowClear
+          placeholder="全部模块"
+          value={params.module}
+          onChange={(value) => setFilter({ module: value })}
+          options={LOG_MODULE_OPTIONS}
+          style={{ width: 140 }}
+        />
+        <Select
+          allowClear
+          placeholder="全部操作"
+          value={params.action}
+          onChange={(value) => setFilter({ action: value })}
+          options={LOG_ACTION_OPTIONS}
+          style={{ width: 120 }}
+        />
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="记录标识 / 操作人 / 记录ID"
+          value={keyword}
+          onChange={(event) => handleKeywordChange(event.target.value)}
+          style={{ width: 240 }}
+        />
+        <DatePicker.RangePicker
+          allowClear
+          value={dateRange}
+          onChange={(dates) =>
+            handleDateRangeChange(
+              (dates as [Dayjs | null, Dayjs | null] | null) ?? null,
+            )
+          }
+          placeholder={['开始日期', '结束日期']}
+          style={{ width: 240 }}
+        />
+      </Flex>
       <Table<LogRow>
         rowKey="id"
         loading={loading}
         dataSource={rows}
         columns={columns}
-        scroll={{ x: 1400 }}
+        scroll={{ x: 1200 }}
         pagination={{
           current: params.current,
           pageSize: params.pageSize,
@@ -235,18 +360,15 @@ const LogPage: React.FC = () => {
             setParams((prev) => ({ ...prev, current, pageSize })),
         }}
       />
-      <Modal
+      <Drawer
         title="变更内容"
         open={Boolean(detail)}
-        onCancel={() => setDetail(null)}
-        footer={null}
-        width={640}
+        size={640}
+        onClose={() => setDetail(null)}
         destroyOnHidden
       >
         <pre
           style={{
-            maxHeight: 480,
-            overflow: 'auto',
             margin: 0,
             fontSize: 12,
             whiteSpace: 'pre-wrap',
@@ -255,7 +377,7 @@ const LogPage: React.FC = () => {
         >
           {detail ? formatChanges(detail.changes) : ''}
         </pre>
-      </Modal>
+      </Drawer>
     </Flex>
   );
 };

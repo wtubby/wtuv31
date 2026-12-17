@@ -6,6 +6,7 @@ import {
   App,
   Button,
   Col,
+  ConfigProvider,
   DatePicker,
   Drawer,
   Flex,
@@ -18,6 +19,7 @@ import {
   Row,
   Segmented,
   Select,
+  Switch,
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
@@ -39,6 +41,8 @@ export type CrudFieldType =
   | 'date'
   | 'select'
   | 'radio'
+  | 'segmented'
+  | 'switch'
   | 'display';
 
 export interface CrudFieldConfig {
@@ -74,6 +78,33 @@ export interface CrudFieldConfig {
   clearOnChange?: string[];
   /** 仅用于辅助填充，不随表单提交 */
   notSubmit?: boolean;
+  /** type='radio' 或 'segmented' 时：控件撑满父容器宽度 */
+  block?: boolean;
+  /** type='radio' 时：选项样式，button 为按钮样式 */
+  optionType?: 'default' | 'button';
+  /** type='radio' 且 optionType='button' 时：按钮风格 */
+  buttonStyle?: 'outline' | 'solid';
+  /** type='switch' 时：开/关对应的提交值（默认 true/false） */
+  switchCheckedValue?: string | number | boolean;
+  switchUncheckedValue?: string | number | boolean;
+  /** type='switch' 时：开关内文案 */
+  checkedText?: string;
+  uncheckedText?: string;
+  /** type='radio' 时：收窄按钮选项的水平内边距（用于窄列并排场景） */
+  compact?: boolean;
+  /**
+   * type='select' 时：按当前选中项在选择控件右侧渲染附加内容（如担保状态图标）；
+   * 未选中或已清空时传 null。渲染在 Form.Item 之外，不影响 value/onChange 注入。
+   */
+  suffix?: (option: CrudOption | null) => ReactNode;
+  /** type='select' 时：用户选择/清空选项后的即时提示，返回 null 不提示 */
+  onChangeNotice?: (option: CrudOption | null) => CrudChangeNotice | null;
+}
+
+/** select 字段 onChangeNotice 的即时提示结构 */
+export interface CrudChangeNotice {
+  type: 'success' | 'info' | 'warning' | 'error';
+  content: string;
 }
 
 export interface CrudPageApi<T> {
@@ -129,6 +160,10 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   modalWidth?: number;
   /** 新建/编辑表单容器：modal 弹窗（默认）或 drawer 右侧抽屉 */
   formMode?: 'modal' | 'drawer';
+  /** 表单字段布局：horizontal（默认，标签在左）或 vertical */
+  formLayout?: 'vertical' | 'horizontal';
+  /** horizontal 布局下标签列固定宽度（px），默认 120 */
+  formLabelWidth?: number;
   scrollX?: number;
   /** 新建/编辑弹窗是否用两列布局，默认 true */
   twoColumn?: boolean;
@@ -140,8 +175,23 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   apiRef?: { current: CrudPageApi<T> | null };
   /** 隐藏操作列（操作入口放到详情等其它地方时使用），默认 false */
   hideActionColumn?: boolean;
-  /** 编辑保存成功后回调（返回最新记录） */
-  onUpdated?: (record: T) => void;
+  /** 编辑保存成功后回调（返回最新记录与表单全部值，可用于同步关联数据） */
+  onUpdated?: (
+    record: T,
+    values: Record<string, unknown>,
+  ) => void | Promise<void>;
+  /** 新建成功回调（在关闭表单前执行，可拿到新记录与表单全部值） */
+  onCreated?: (
+    record: T | null,
+    values: Record<string, unknown>,
+  ) => void | Promise<void>;
+  /**
+   * 表单内额外内容（渲染在字段之后、同一 Form 内）：
+   * record 为 null 表示新建；可渲染额外 Form.Item（不随 fields 自动提交）
+   */
+  formExtra?: (context: { record: T | null; form: FormInstance }) => ReactNode;
+  /** 表单之外、容器内的追加内容（渲染在 Form 之后，可包含独立 Form 组件） */
+  afterForm?: (context: { record: T | null }) => ReactNode;
   /** 工具栏内联筛选（配置后隐藏顶部搜索表单，筛选值变化自动回第一页并重新查询） */
   toolbarFilters?: CrudToolbarFilter[];
   /** 空状态文案：有筛选条件时 / 无筛选条件时 */
@@ -176,7 +226,7 @@ const DisplayField: FC<DisplayFieldProps> = ({ field, form, options }) => {
 };
 
 function buildRules(field: CrudFieldConfig): FormRule[] {
-  if (!field.required || field.type === 'display') {
+  if (!field.required || field.type === 'display' || field.type === 'switch') {
     return [];
   }
   const isText = field.type === 'text' || field.type === 'textarea';
@@ -198,16 +248,42 @@ function buildRules(field: CrudFieldConfig): FormRule[] {
 }
 
 function toFormValue(field: CrudFieldConfig, raw: FieldValue): FieldValue {
+  if (field.type === 'switch') {
+    const checkedValue = field.switchCheckedValue ?? true;
+    const rawText = raw === undefined || raw === null ? '' : String(raw);
+    if (typeof checkedValue === 'boolean') {
+      return raw === true || raw === 1 || rawText === '1' || rawText === 'true';
+    }
+    return rawText === String(checkedValue);
+  }
   if (raw === undefined || raw === null || raw === '') {
     return undefined;
   }
   if (field.type === 'date') {
     return dayjs(String(raw));
   }
+  if (field.type === 'radio' || field.type === 'segmented') {
+    // 编辑回显时按值匹配选项（兼容接口返回 decimal 字符串如 "6.00"）
+    const rawText = String(raw);
+    const matched = (field.options ?? []).find(
+      (opt) =>
+        String(opt.value) === rawText ||
+        (Number.isFinite(Number(raw)) &&
+          Number.isFinite(Number(opt.value)) &&
+          Number(opt.value) === Number(raw)),
+    );
+    return matched ? matched.value : raw;
+  }
   return raw;
 }
 
 function toPayloadValue(field: CrudFieldConfig, raw: FieldValue): unknown {
+  if (field.type === 'switch') {
+    const checked = raw === true || raw === 1 || raw === '1' || raw === 'true';
+    return checked
+      ? (field.switchCheckedValue ?? true)
+      : (field.switchUncheckedValue ?? false);
+  }
   if (field.type === 'date') {
     if (!raw) return null;
     if (dayjs.isDayjs(raw)) return (raw as Dayjs).format('YYYY-MM-DD');
@@ -221,7 +297,7 @@ function toPayloadValue(field: CrudFieldConfig, raw: FieldValue): unknown {
   if (field.type === 'select') {
     return raw === undefined ? null : raw;
   }
-  if (field.type === 'radio') {
+  if (field.type === 'radio' || field.type === 'segmented') {
     return raw === undefined ? null : raw;
   }
   return raw === undefined || raw === null ? '' : String(raw);
@@ -270,6 +346,8 @@ function CrudPage<T extends Record<string, unknown>>({
   rowKey = 'id',
   modalWidth = 720,
   formMode = 'modal',
+  formLayout = 'horizontal',
+  formLabelWidth = 120,
   scrollX,
   twoColumn = true,
   extraActions,
@@ -277,6 +355,9 @@ function CrudPage<T extends Record<string, unknown>>({
   apiRef,
   hideActionColumn = false,
   onUpdated,
+  onCreated,
+  formExtra,
+  afterForm,
   toolbarFilters,
   emptyText,
 }: CrudPageProps<T>) {
@@ -489,6 +570,19 @@ function CrudPage<T extends Record<string, unknown>>({
           }
         }
       }
+      if (field.type === 'select' && field.onChangeNotice) {
+        const selected = changed[field.name];
+        const matched =
+          selected === undefined || selected === null || selected === ''
+            ? null
+            : (findFieldOptions(field, allValues, optionsMap).find(
+                (item) => String(item.value) === String(selected),
+              ) ?? null);
+        const notice = field.onChangeNotice(matched);
+        if (notice) {
+          message[notice.type](notice.content);
+        }
+      }
     }
     let nextValues = allValues;
     if (extra) {
@@ -524,14 +618,17 @@ function CrudPage<T extends Record<string, unknown>>({
         );
         message.success('已更新');
         if (res?.data) {
-          onUpdated?.(res.data);
+          await onUpdated?.(res.data, values);
         }
       } else {
-        await request(apiBase, {
+        const res = await request<{ success: boolean; data: T }>(apiBase, {
           method: 'POST',
           data: payload,
         });
         message.success('已创建');
+        if (onCreated) {
+          await onCreated(res?.data ?? null, values);
+        }
       }
       setModalOpen(false);
       actionRef.current?.reload();
@@ -624,6 +721,7 @@ function CrudPage<T extends Record<string, unknown>>({
       case 'decimal':
         return (
           <InputNumber
+            controls={false}
             style={{ width: '100%' }}
             precision={
               field.precision ?? (field.type === 'number' ? 0 : undefined)
@@ -650,7 +748,23 @@ function CrudPage<T extends Record<string, unknown>>({
         );
       }
       case 'radio':
-        return <Radio.Group options={field.options ?? []} />;
+        return (
+          <Radio.Group
+            block={field.block}
+            options={field.options ?? []}
+            optionType={field.optionType}
+            buttonStyle={field.buttonStyle}
+          />
+        );
+      case 'segmented':
+        return <Segmented block={field.block} options={field.options ?? []} />;
+      case 'switch':
+        return (
+          <Switch
+            checkedChildren={field.checkedText}
+            unCheckedChildren={field.uncheckedText}
+          />
+        );
       case 'display': {
         const options = findFieldOptions(field, formValues, optionsMap);
         return <DisplayField field={field} form={form} options={options} />;
@@ -665,32 +779,80 @@ function CrudPage<T extends Record<string, unknown>>({
     }
   };
 
+  /** select 字段 suffix：按当前选中项渲染右侧附加内容（未选中/清空传 null） */
+  const renderSelectSuffix = (field: CrudFieldConfig): ReactNode => {
+    if (field.type !== 'select' || !field.suffix) {
+      return null;
+    }
+    const options = findFieldOptions(field, formValues, optionsMap);
+    const raw = formValues[field.name];
+    const selected =
+      raw === undefined || raw === null || raw === ''
+        ? null
+        : (options.find((item) => String(item.value) === String(raw)) ?? null);
+    return field.suffix(selected);
+  };
+
   const currentKey = editing ? String(editing[rowKey]) : 'new';
   const colSpan = (field: CrudFieldConfig) =>
     field.span ?? (twoColumn ? 12 : 24);
   const formTitle = editing ? `编辑${title}` : `新建${title}`;
+  const isHorizontal = formLayout === 'horizontal';
   const formContent = (
     <Form
       key={currentKey}
       form={form}
-      layout="vertical"
+      layout={formLayout}
+      labelCol={isHorizontal ? { flex: `${formLabelWidth}px` } : undefined}
+      wrapperCol={isHorizontal ? { flex: '1 1 0' } : undefined}
       preserve={false}
       initialValues={buildInitialValues(editing)}
       onValuesChange={handleValuesChange}
     >
       <Row gutter={16}>
-        {fields.map((field) => (
-          <Col key={field.name} span={colSpan(field)}>
+        {fields.map((field) => {
+          const item = (
             <Form.Item
               name={field.type === 'display' ? undefined : field.name}
               label={field.label}
               rules={buildRules(field)}
+              valuePropName={field.type === 'switch' ? 'checked' : undefined}
             >
               {renderControl(field)}
             </Form.Item>
-          </Col>
-        ))}
+          );
+          // compact / suffix 均仅包裹 Form.Item 外层，避免打断 Form.Item 对控件的 value/onChange 注入
+          const suffix = renderSelectSuffix(field);
+          return (
+            <Col key={field.name} span={colSpan(field)}>
+              {suffix ? (
+                // suffix 与控件行顶对齐：图标容器按 32px 控件行高垂直居中（horizontal 布局）
+                <Flex gap={8} align="flex-start">
+                  <div style={{ flex: 1, minWidth: 0 }}>{item}</div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      height: 32,
+                    }}
+                  >
+                    {suffix}
+                  </div>
+                </Flex>
+              ) : field.type === 'radio' && field.compact ? (
+                <ConfigProvider
+                  theme={{ components: { Radio: { buttonPaddingInline: 6 } } }}
+                >
+                  {item}
+                </ConfigProvider>
+              ) : (
+                item
+              )}
+            </Col>
+          );
+        })}
       </Row>
+      {formExtra ? formExtra({ record: editing, form }) : null}
     </Form>
   );
 
@@ -779,6 +941,7 @@ function CrudPage<T extends Record<string, unknown>>({
           }
         >
           {formContent}
+          {afterForm ? afterForm({ record: editing }) : null}
         </Drawer>
       ) : (
         <Modal
@@ -794,6 +957,7 @@ function CrudPage<T extends Record<string, unknown>>({
           mask={{ closable: false }}
         >
           {formContent}
+          {afterForm ? afterForm({ record: editing }) : null}
         </Modal>
       )}
     </>

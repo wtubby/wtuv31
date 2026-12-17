@@ -112,21 +112,13 @@ export const BOND_ACTUAL_FORM: EnumDict = {
 export const BOND_ACTUAL_FORM_OPTIONS = toOptions(BOND_ACTUAL_FORM);
 export const BOND_ACTUAL_FORM_VALUE_ENUM = toValueEnum(BOND_ACTUAL_FORM);
 
-/** 单位状态 */
-export const COMPANY_STATUS: EnumDict = {
-  active: { label: '正常', color: 'success' },
-  disabled: { label: '禁用', color: 'default' },
-};
-export const COMPANY_STATUS_OPTIONS = toOptions(COMPANY_STATUS);
-export const COMPANY_STATUS_VALUE_ENUM = toValueEnum(COMPANY_STATUS);
-
-/** 组织启用状态（0/1） */
-export const ORG_ACTIVE_STATUS: EnumDict = {
+/** 启用状态（0/1，组织与单位共用） */
+export const ACTIVE_STATUS: EnumDict = {
   '1': { label: '启用', color: 'success' },
   '0': { label: '停用', color: 'default' },
 };
-export const ORG_ACTIVE_STATUS_OPTIONS = toOptions(ORG_ACTIVE_STATUS);
-export const ORG_ACTIVE_STATUS_VALUE_ENUM = toValueEnum(ORG_ACTIVE_STATUS);
+export const ACTIVE_STATUS_OPTIONS = toOptions(ACTIVE_STATUS);
+export const ACTIVE_STATUS_VALUE_ENUM = toValueEnum(ACTIVE_STATUS);
 
 /** 系统设置值类型 */
 export const SETTING_VALUE_TYPE: EnumDict = {

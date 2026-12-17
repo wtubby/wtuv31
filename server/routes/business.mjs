@@ -255,6 +255,14 @@ const CONFIGS = [
         columns: { main_contract_name: 'mc.contract_name' },
       },
     ],
+    // 收款状态自动判定：有实际到账日期 → 已到账，否则已申请
+    computedFields: [
+      {
+        name: 'status',
+        expr: "CASE WHEN t.rec_date IS NOT NULL THEN 'received' ELSE 'applied' END",
+        derive: (values) => (values.rec_date ? 'received' : 'applied'),
+      },
+    ],
     fields: [
       {
         name: 'org_id',
@@ -291,6 +299,12 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
+        // 不接收客户端提交，由所选总包合同的发包单位自动带出
+        derived: {
+          source: 'main_contract_id',
+          table: 'main_contracts',
+          resultColumn: 'client_name',
+        },
       },
       {
         name: 'payee_name',
@@ -298,12 +312,18 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
+        // 不接收客户端提交，由所选总包合同的承包单位（我方签约主体）自动带出
+        derived: {
+          source: 'main_contract_id',
+          table: 'main_contracts',
+          resultColumn: 'org_name',
+        },
       },
       {
         name: 'status',
         label: '收款状态',
         type: 'enum',
-        default: 'applied',
+        computed: true,
         enumValues: ['applied', 'received'],
       },
       { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
@@ -332,6 +352,14 @@ const CONFIGS = [
         columns: { sub_contract_name: 'sc.contract_name' },
       },
     ],
+    // 付款状态自动判定：有实际付款日期 → 已付款，否则已申请
+    computedFields: [
+      {
+        name: 'status',
+        expr: "CASE WHEN t.pay_date IS NOT NULL THEN 'paid' ELSE 'applied' END",
+        derive: (values) => (values.pay_date ? 'paid' : 'applied'),
+      },
+    ],
     fields: [
       {
         name: 'org_id',
@@ -339,6 +367,12 @@ const CONFIGS = [
         type: 'ref',
         required: true,
         ref: ORG_REF,
+        // 不接收客户端提交，由所选分包合同自动带出
+        derived: {
+          source: 'sub_contract_id',
+          table: 'sub_contracts',
+          resultColumn: 'org_id',
+        },
       },
       {
         name: 'sub_contract_id',
@@ -347,7 +381,8 @@ const CONFIGS = [
         required: true,
         ref: SUB_REF,
       },
-      { name: 'pay_date', label: '实际付款日期', type: 'date' },
+      { name: 'apply_date', label: '申请日期', type: 'date' },
+      { name: 'pay_date', label: '付款日期', type: 'date' },
       {
         name: 'pay_amt',
         label: '付款金额',
@@ -355,12 +390,11 @@ const CONFIGS = [
         required: true,
         min: 0,
       },
-      { name: 'apply_date', label: '付款申请日期', type: 'date' },
       {
         name: 'status',
         label: '付款状态',
         type: 'enum',
-        default: 'applied',
+        computed: true,
         enumValues: ['applied', 'paid'],
       },
       {
@@ -369,6 +403,12 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
+        // 不接收客户端提交，由所选分包合同的签约主体自动带出
+        derived: {
+          source: 'sub_contract_id',
+          table: 'sub_contracts',
+          resultColumn: 'org_name',
+        },
       },
       {
         name: 'payee_name',
@@ -376,6 +416,12 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
+        // 不接收客户端提交，由所选分包合同的分包/供应单位自动带出
+        derived: {
+          source: 'sub_contract_id',
+          table: 'sub_contracts',
+          resultColumn: 'vendor_name',
+        },
       },
       { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
       { name: 'acct_no', label: '收款账号', type: 'string', maxLength: 30 },
@@ -411,6 +457,12 @@ const CONFIGS = [
         type: 'ref',
         required: true,
         ref: ORG_REF,
+        // 不接收客户端提交，由所选分包合同自动带出
+        derived: {
+          source: 'sub_contract_id',
+          table: 'sub_contracts',
+          resultColumn: 'org_id',
+        },
       },
       {
         name: 'sub_contract_id',
@@ -487,6 +539,12 @@ const CONFIGS = [
         type: 'ref',
         required: true,
         ref: ORG_REF,
+        // 不接收客户端提交，由所选总包合同自动带出
+        derived: {
+          source: 'main_contract_id',
+          table: 'main_contracts',
+          resultColumn: 'org_id',
+        },
       },
       {
         name: 'main_contract_id',
@@ -699,13 +757,7 @@ const CONFIGS = [
       { name: 'establish_date', label: '成立时间', type: 'date' },
       { name: 'address', label: '地址', type: 'string', maxLength: 500 },
       { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
-      {
-        name: 'status',
-        label: '状态',
-        type: 'enum',
-        default: 'active',
-        enumValues: ['active', 'disabled'],
-      },
+      { name: 'is_active', label: '启用', type: 'boolean', default: 1 },
     ],
   },
 
@@ -733,7 +785,12 @@ const CONFIGS = [
         required: true,
         maxLength: 30,
       },
+      { name: 'legal_person', label: '法定代表人', type: 'string', maxLength: 50 },
+      { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
+      { name: 'establish_date', label: '成立时间', type: 'date' },
+      { name: 'address', label: '地址', type: 'string', maxLength: 500 },
       { name: 'is_active', label: '启用', type: 'boolean', default: 1 },
+      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
     ],
   },
 

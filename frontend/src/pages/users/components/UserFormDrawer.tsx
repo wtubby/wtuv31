@@ -1,11 +1,11 @@
-import { App, Form, Input, Modal, Radio, Select } from 'antd';
+import { App, Button, Drawer, Flex, Form, Input, Radio, Select } from 'antd';
 import type { FC } from 'react';
 import { useEffect, useState } from 'react';
 import { createUser, updateUser } from '@/api/users';
 import { useAuth } from '@/stores/authStore';
 import type { OrgOption, RoleOption, UserFormValues, UserItem } from '../data';
 
-interface UserFormModalProps {
+interface UserFormDrawerProps {
   open: boolean;
   /** 为 null 表示新建 */
   user: UserItem | null;
@@ -15,7 +15,7 @@ interface UserFormModalProps {
   onSuccess: () => void;
 }
 
-const UserFormModal: FC<UserFormModalProps> = ({
+const UserFormDrawer: FC<UserFormDrawerProps> = ({
   open,
   user,
   roles,
@@ -86,19 +86,28 @@ const UserFormModal: FC<UserFormModalProps> = ({
   };
 
   return (
-    <Modal
-      title={isEdit ? '编辑用户' : '新建用户'}
+    <Drawer
+      title={isEdit ? `编辑用户：${user?.username ?? ''}` : '新建用户'}
       open={open}
-      width={520}
-      onCancel={onClose}
-      onOk={handleSubmit}
-      okText="保存"
-      cancelText="取消"
-      confirmLoading={saving}
+      size={560}
+      onClose={onClose}
       destroyOnHidden
-      mask={{ closable: false }}
+      footer={
+        <Flex justify="flex-end" gap={8}>
+          <Button onClick={onClose}>取消</Button>
+          <Button type="primary" loading={saving} onClick={handleSubmit}>
+            保存
+          </Button>
+        </Flex>
+      }
     >
-      <Form<UserFormValues> form={form} layout="vertical" preserve={false}>
+      <Form<UserFormValues>
+        form={form}
+        layout="horizontal"
+        labelCol={{ flex: '88px' }}
+        wrapperCol={{ flex: '1 1 0' }}
+        preserve={false}
+      >
         <Form.Item
           name="username"
           label="用户名"
@@ -182,8 +191,8 @@ const UserFormModal: FC<UserFormModalProps> = ({
           />
         </Form.Item>
       </Form>
-    </Modal>
+    </Drawer>
   );
 };
 
-export default UserFormModal;
+export default UserFormDrawer;

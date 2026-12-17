@@ -317,6 +317,7 @@ const BondPage: React.FC = () => {
         apiBase="/api/bond"
         columns={columns}
         fields={fields}
+        formMode="drawer"
         scrollX={1400}
         modalWidth={760}
         hideActionColumn

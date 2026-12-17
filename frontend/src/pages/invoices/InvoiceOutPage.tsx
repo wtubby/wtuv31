@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button } from 'antd';
+import { Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type {
   CrudFieldConfig,
@@ -27,20 +27,18 @@ interface InvoiceOutRow {
 
 const fields: CrudFieldConfig[] = [
   {
-    name: 'org_id',
-    label: '签约主体',
-    type: 'select',
-    required: true,
-    optionsUrl: '/api/options/orgs',
-  },
-  {
     name: 'main_contract_id',
     label: '关联总包合同',
     type: 'select',
     required: true,
     optionsUrl: '/api/options/main-contracts',
+    // 选择合同后带出购买方（发包单位）与销售方（我方签约主体），仍可修改
+    fillFromOption: {
+      buyer_name: 'client_name',
+      seller_name: 'org_name',
+    },
+    span: 24,
   },
-  { name: 'inv_date', label: '开票日期', type: 'date', required: true },
   {
     name: 'inv_no',
     label: '发票号码',
@@ -48,8 +46,7 @@ const fields: CrudFieldConfig[] = [
     required: true,
     maxLength: 50,
   },
-  { name: 'inv_code', label: '发票代码', type: 'text', maxLength: 20 },
-  { name: 'inv_amt', label: '发票金额', type: 'decimal', required: true },
+  { name: 'inv_date', label: '开票日期', type: 'date', required: true },
   {
     name: 'buyer_name',
     label: '购买方名称',
@@ -64,7 +61,24 @@ const fields: CrudFieldConfig[] = [
     required: true,
     maxLength: 200,
   },
-  { name: 'tax_rate', label: '税率(%)', type: 'decimal' },
+  { name: 'inv_amt', label: '发票金额', type: 'decimal', required: true },
+  {
+    name: 'tax_rate',
+    label: '税率(%)',
+    type: 'radio',
+    defaultValue: 9,
+    block: true,
+    optionType: 'button',
+    buttonStyle: 'solid',
+    options: [
+      { label: '0', value: 0 },
+      { label: '1', value: 1 },
+      { label: '3', value: 3 },
+      { label: '6', value: 6 },
+      { label: '9', value: 9 },
+      { label: '13', value: 13 },
+    ],
+  },
   {
     name: 'remarks',
     label: '备注',
@@ -116,16 +130,21 @@ const InvoiceOutPage: React.FC = () => {
       title: '发票号码',
       dataIndex: 'inv_no',
       search: false,
+      width: 180,
       render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ padding: 0, textAlign: 'left', whiteSpace: 'normal' }}
+        <Typography.Link
+          style={{ whiteSpace: 'normal', textAlign: 'left' }}
           onClick={() => setDetail(record)}
         >
           {record.inv_no || '-'}
-        </Button>
+        </Typography.Link>
       ),
+    },
+    {
+      title: '关联总包合同',
+      dataIndex: 'main_contract_name',
+      search: false,
+      ellipsis: true,
     },
     {
       title: '发票金额',
@@ -150,37 +169,16 @@ const InvoiceOutPage: React.FC = () => {
     {
       title: '销售方',
       dataIndex: 'seller_name',
-      width: 150,
+      width: 250,
       search: false,
       ellipsis: true,
     },
     {
       title: '购买方',
       dataIndex: 'buyer_name',
-      width: 150,
+      width: 250,
       search: false,
       ellipsis: true,
-    },
-    {
-      title: '关联总包合同',
-      dataIndex: 'main_contract_name',
-      width: 200,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '签约主体',
-      dataIndex: 'org_name',
-      width: 120,
-      search: false,
-      ellipsis: true,
-    },
-    {
-      title: '发票代码',
-      dataIndex: 'inv_code',
-      width: 110,
-      search: false,
-      render: (_, record) => record.inv_code || '-',
     },
     {
       title: '备注',
@@ -200,7 +198,8 @@ const InvoiceOutPage: React.FC = () => {
         columns={columns}
         fields={fields}
         formMode="drawer"
-        scrollX={1400}
+        modalWidth={900}
+        scrollX={1160}
         hideActionColumn
         toolbarFilters={toolbarFilters}
         emptyText={{
@@ -218,6 +217,7 @@ const InvoiceOutPage: React.FC = () => {
         onClose={() => setDetail(null)}
         onEdit={handleDetailEdit}
         onDelete={handleDetailDelete}
+        onSelectRecord={(next) => setDetail(next as InvoiceOutRow)}
       />
     </>
   );

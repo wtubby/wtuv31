@@ -1,86 +1,46 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Tag } from 'antd';
-import { useState } from 'react';
-import BankAccountDrawer from '@/components/BankAccountDrawer';
-import type { CrudFieldConfig } from '@/components/CrudPage';
+import { App, Tag, Typography } from 'antd';
+import { useRef, useState } from 'react';
+import {
+  BankAccountsPanel,
+  createFirstBankAccount,
+  FirstBankAccountFields,
+} from '@/components/BankAccountSection/BankAccountExtras';
+import type {
+  CrudFieldConfig,
+  CrudPageApi,
+  CrudToolbarFilter,
+} from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
-  COMPANY_STATUS,
-  COMPANY_STATUS_OPTIONS,
-  COMPANY_STATUS_VALUE_ENUM,
+  ACTIVE_STATUS,
+  ACTIVE_STATUS_OPTIONS,
   enumColor,
   enumText,
 } from '@/constants/enums';
+import CompanyDetailDrawer from './CompanyDetailDrawer';
 
 interface CompanyRow {
   id: number;
   version: number;
   name: string;
   credit_code: string;
-  status: string;
+  is_active: number;
+  remarks?: string | null;
   [key: string]: any;
 }
 
-const columns: ProColumns<CompanyRow>[] = [
+/** 工具栏内联筛选：状态分段 + 关键字搜索（输入自动查询） */
+const toolbarFilters: CrudToolbarFilter[] = [
   {
-    title: '关键字',
-    dataIndex: 'keyword',
-    hideInTable: true,
-    fieldProps: { placeholder: '公司名称 / 统一社会信用代码' },
+    type: 'segmented',
+    name: 'is_active',
+    options: ACTIVE_STATUS_OPTIONS,
   },
   {
-    title: '公司名称',
-    dataIndex: 'name',
-    width: 240,
-    search: false,
-    ellipsis: true,
-  },
-  {
-    title: '统一社会信用代码',
-    dataIndex: 'credit_code',
-    width: 190,
-    search: false,
-  },
-  {
-    title: '法定代表人',
-    dataIndex: 'legal_person',
-    width: 110,
-    search: false,
-    render: (_, record) => record.legal_person || '-',
-  },
-  {
-    title: '注册资金',
-    dataIndex: 'reg_capital',
-    width: 130,
-    search: false,
-    align: 'right',
-    render: (_, record) => record.reg_capital ?? '-',
-  },
-  {
-    title: '成立时间',
-    dataIndex: 'establish_date',
-    width: 120,
-    search: false,
-    render: (_, record) => record.establish_date ?? '-',
-  },
-  {
-    title: '地址',
-    dataIndex: 'address',
-    width: 220,
-    search: false,
-    ellipsis: true,
-    render: (_, record) => record.address || '-',
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 90,
-    valueEnum: COMPANY_STATUS_VALUE_ENUM,
-    render: (_, record) => (
-      <Tag color={enumColor(COMPANY_STATUS, record.status)}>
-        {enumText(COMPANY_STATUS, record.status, record.status)}
-      </Tag>
-    ),
+    type: 'keyword',
+    name: 'keyword',
+    placeholder: '搜索公司名称 / 统一社会信用代码',
   },
 ];
 
@@ -95,7 +55,7 @@ const fields: CrudFieldConfig[] = [
   },
   {
     name: 'credit_code',
-    label: '统一社会信用代码/证件号',
+    label: '统一社会信用代码',
     type: 'text',
     required: true,
     maxLength: 30,
@@ -105,11 +65,14 @@ const fields: CrudFieldConfig[] = [
   { name: 'establish_date', label: '成立时间', type: 'date' },
   { name: 'address', label: '地址', type: 'text', maxLength: 500, span: 24 },
   {
-    name: 'status',
-    label: '状态',
-    type: 'select',
-    defaultValue: 'active',
-    options: COMPANY_STATUS_OPTIONS,
+    name: 'is_active',
+    label: '启用状态',
+    type: 'radio',
+    defaultValue: 1,
+    options: [
+      { label: '启用', value: 1 },
+      { label: '停用', value: 0 },
+    ],
   },
   {
     name: 'remarks',
@@ -121,33 +84,167 @@ const fields: CrudFieldConfig[] = [
 ];
 
 const CompanyPage: React.FC = () => {
-  const [accountCompany, setAccountCompany] = useState<CompanyRow | null>(null);
+  const { message } = App.useApp();
+  const [detail, setDetail] = useState<CompanyRow | null>(null);
+  const [accountSeq, setAccountSeq] = useState(0);
+  const crudRef = useRef<CrudPageApi<CompanyRow> | null>(null);
+
+  const bumpAccounts = () => setAccountSeq((seq) => seq + 1);
+
+  const handleDetailEdit = () => {
+    if (detail) {
+      crudRef.current?.openEdit(detail);
+    }
+  };
+
+  const handleDetailDelete = async () => {
+    if (!detail) {
+      return;
+    }
+    const ok = await crudRef.current?.remove(detail);
+    if (ok) {
+      setDetail(null);
+    }
+  };
+
+  /** 新建单位时若勾选了首个银行账号，创建成功后接着创建该账号 */
+  const handleCreated = async (
+    created: CompanyRow | null,
+    values: Record<string, unknown>,
+  ) => {
+    if (!created) {
+      return;
+    }
+    const ok = await createFirstBankAccount('company', created.id, values);
+    if (ok) {
+      message.success('单位与首个银行账号已创建');
+    }
+  };
+
+  const columns: ProColumns<CompanyRow>[] = [
+    {
+      title: 'ID',
+      dataIndex: 'id',
+      width: 70,
+      search: false,
+    },
+    {
+      title: '公司名称',
+      dataIndex: 'name',
+      search: false,
+      render: (_, record) => (
+        <Typography.Link
+          style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
+          onClick={() => setDetail(record)}
+        >
+          {record.name || '-'}
+        </Typography.Link>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'is_active',
+      width: 90,
+      search: false,
+      render: (_, record) => (
+        <Tag color={enumColor(ACTIVE_STATUS, record.is_active)}>
+          {enumText(ACTIVE_STATUS, record.is_active, String(record.is_active))}
+        </Tag>
+      ),
+    },
+    {
+      title: '统一社会信用代码',
+      dataIndex: 'credit_code',
+      width: 190,
+      search: false,
+    },
+    {
+      title: '法定代表人',
+      dataIndex: 'legal_person',
+      width: 110,
+      search: false,
+      render: (_, record) => record.legal_person || '-',
+    },
+    {
+      title: '注册资金',
+      dataIndex: 'reg_capital',
+      width: 130,
+      search: false,
+      align: 'right',
+      render: (_, record) => record.reg_capital ?? '-',
+    },
+    {
+      title: '成立时间',
+      dataIndex: 'establish_date',
+      width: 120,
+      search: false,
+      render: (_, record) => record.establish_date ?? '-',
+    },
+    {
+      title: '地址',
+      dataIndex: 'address',
+      width: 400,
+      search: false,
+      ellipsis: true,
+      render: (_, record) => record.address || '-',
+    },
+
+    {
+      title: '备注',
+      dataIndex: 'remarks',
+      width: 140,
+      search: false,
+      ellipsis: true,
+      render: (_, record) => record.remarks || '-',
+    },
+  ];
 
   return (
     <>
       <CrudPage<CompanyRow>
-        title="单位"
+        title="单位管理"
         apiBase="/api/company"
         columns={columns}
         fields={fields}
+        formMode="drawer"
+        formLabelWidth={160}
+        modalWidth={860}
         scrollX={1400}
-        actionColumnWidth={230}
-        extraActions={(record) => [
-          <Button
-            key="accounts"
-            type="link"
-            size="small"
-            onClick={() => setAccountCompany(record)}
-          >
-            账号管理
-          </Button>,
-        ]}
+        hideActionColumn
+        toolbarFilters={toolbarFilters}
+        emptyText={{
+          filtered: '没有符合条件的单位，试试调整筛选条件',
+          empty: '还没有单位，点击右上角「新建单位」开始',
+        }}
+        apiRef={crudRef}
+        onUpdated={(row) => {
+          setDetail((prev) => (prev && prev.id === row.id ? row : prev));
+        }}
+        onCreated={handleCreated}
+        formExtra={({ record, form }) =>
+          record ? null : (
+            <FirstBankAccountFields form={form} entityLabel="单位" />
+          )
+        }
+        afterForm={({ record }) =>
+          record ? (
+            <BankAccountsPanel
+              ownerType="company"
+              record={record}
+              refreshToken={accountSeq}
+              onChanged={bumpAccounts}
+            />
+          ) : null
+        }
       />
-      <BankAccountDrawer
-        open={Boolean(accountCompany)}
-        ownerType="company"
-        owner={accountCompany}
-        onClose={() => setAccountCompany(null)}
+      <CompanyDetailDrawer
+        open={Boolean(detail)}
+        record={detail}
+        onClose={() => setDetail(null)}
+        onEdit={handleDetailEdit}
+        onDelete={handleDetailDelete}
+        accountRefreshToken={accountSeq}
+        onAccountsChanged={bumpAccounts}
       />
     </>
   );

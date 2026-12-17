@@ -6,12 +6,20 @@ import appSettingsRouter from './routes/appSettings.mjs';
 import accountRouter from './routes/account.mjs';
 import authRouter from './routes/auth.mjs';
 import bankAccountsRouter from './routes/bankAccounts.mjs';
+import {
+  paymentDetailRouter,
+  receiptDetailRouter,
+} from './routes/cashDetail.mjs';
 import { registerBusinessRoutes } from './routes/business.mjs';
 import {
   mainContractDetailRouter,
   subContractDetailRouter,
 } from './routes/contractDetail.mjs';
 import filesRouter from './routes/files.mjs';
+import {
+  inInvoiceDetailRouter,
+  outInvoiceDetailRouter,
+} from './routes/invoiceDetail.mjs';
 import logsRouter from './routes/logs.mjs';
 import optionsRouter from './routes/options.mjs';
 import usersRouter from './routes/users.mjs';
@@ -75,6 +83,10 @@ app.use('/api/bank-accounts', bankAccountsRouter);
 app.use('/api/files', filesRouter);
 app.use('/api/main', mainContractDetailRouter);
 app.use('/api/sub', subContractDetailRouter);
+app.use('/api/out', outInvoiceDetailRouter);
+app.use('/api/in', inInvoiceDetailRouter);
+app.use('/api/receive', receiptDetailRouter);
+app.use('/api/pay', paymentDetailRouter);
 registerBusinessRoutes(app);
 
 // 未实现的接口统一返回 JSON，避免前端拿到 HTML

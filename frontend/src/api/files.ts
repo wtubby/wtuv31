@@ -52,6 +52,7 @@ export interface FileItem {
   tag_name?: string | null;
   tag_sort_no?: number | null;
   creator_name?: string | null;
+  file_module_label?: string | null;
   main_contract_name?: string | null;
   sub_contract_name?: string | null;
 }
@@ -62,6 +63,11 @@ export interface FileListQuery {
   file_module?: string;
   record_id?: number;
   file_tag?: string;
+  /** 关键字：文件名 / 关联合同名 */
+  search?: string;
+  /** 传入 current/pageSize 时后端启用分页 */
+  current?: number;
+  pageSize?: number;
 }
 
 export interface FileUpdatePayload {
@@ -86,7 +92,7 @@ export async function queryFilesMeta() {
 
 /** 文件列表 GET /api/files */
 export async function queryFiles(params: FileListQuery) {
-  return request<ApiResponse<FileItem[]>>('/api/files', {
+  return request<ApiResponse<FileItem[]> & { total?: number }>('/api/files', {
     method: 'GET',
     params,
   });

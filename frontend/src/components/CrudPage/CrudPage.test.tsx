@@ -292,4 +292,114 @@ describe('CrudPage', () => {
       );
     });
   });
+
+  it('select 字段 suffix 按选中项渲染且 onChangeNotice 仅警告不阻止提交', async () => {
+    const selectFields: CrudFieldConfig[] = [
+      {
+        name: 'sub_contract_id',
+        label: '分包合同',
+        type: 'select',
+        required: true,
+        optionsUrl: '/api/options/sub-contracts',
+        suffix: (option) => (
+          <span data-testid="bond-suffix">
+            {option ? String(option.bond_summary ?? '') : ''}
+          </span>
+        ),
+        onChangeNotice: (option) =>
+          option && String(option.bond_summary ?? '').includes('in_force')
+            ? null
+            : {
+                type: 'warning',
+                content: '所选分包合同担保均不在担保中，请知悉',
+              },
+        span: 24,
+      },
+      { name: 'pay_amt', label: '付款金额', type: 'decimal', required: true },
+    ];
+
+    requestMock.mockImplementation(
+      async (
+        url: string,
+        options?: { method?: string; data?: Record<string, unknown> },
+      ) => {
+        const method = options?.method ?? 'GET';
+        if (url === '/api/main' && method === 'GET') {
+          return {
+            success: true,
+            data: [
+              {
+                id: 1,
+                version: 3,
+                contract_name: '测试总包合同',
+                contract_amt: '100.00',
+              },
+            ],
+            total: 1,
+          };
+        }
+        if (url === '/api/options/sub-contracts' && method === 'GET') {
+          return {
+            success: true,
+            data: [
+              {
+                value: 1,
+                label: '已过期合同',
+                bond_summary: 'performance:expired',
+              },
+            ],
+          };
+        }
+        if (url === '/api/main' && method === 'POST') {
+          return {
+            success: true,
+            data: { id: 9, version: 0, ...(options?.data ?? {}) },
+          };
+        }
+        return { success: true, data: [] };
+      },
+    );
+
+    render(
+      <ConfigProvider>
+        <AntdApp>
+          <CrudPage<Row>
+            title="总包合同"
+            apiBase="/api/main"
+            columns={columns}
+            fields={selectFields}
+          />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+    await screen.findByText('测试总包合同');
+
+    fireEvent.click(screen.getByRole('button', { name: /新建总包合同/ }));
+    fireEvent.mouseDown(await screen.findByLabelText('分包合同'));
+    fireEvent.click(await screen.findByText('已过期合同'));
+
+    // suffix 按选中项渲染担保摘要
+    const suffixNode = await screen.findByTestId('bond-suffix');
+    expect(suffixNode.textContent).toBe('performance:expired');
+    // 选中非担保中合同时弹出警告
+    expect(
+      await screen.findByText('所选分包合同担保均不在担保中，请知悉'),
+    ).toBeTruthy();
+
+    // 警告不阻止保存：补齐金额后正常提交
+    fireEvent.change(screen.getByLabelText('付款金额'), {
+      target: { value: '100' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保 存' }));
+
+    await waitFor(() => {
+      expect(requestMock).toHaveBeenCalledWith(
+        '/api/main',
+        expect.objectContaining({
+          method: 'POST',
+          data: { sub_contract_id: 1, pay_amt: 100 },
+        }),
+      );
+    });
+  });
 });

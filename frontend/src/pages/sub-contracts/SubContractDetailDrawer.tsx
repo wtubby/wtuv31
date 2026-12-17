@@ -1,4 +1,5 @@
 import {
+  AccountBookOutlined,
   ArrowRightOutlined,
   CalendarOutlined,
   DollarOutlined,
@@ -10,6 +11,7 @@ import {
 } from '@ant-design/icons';
 import type { DescriptionsProps, TableProps, TabsProps } from 'antd';
 import {
+  Avatar,
   Button,
   Card,
   Col,
@@ -31,7 +33,7 @@ import {
   theme,
 } from 'antd';
 import dayjs from 'dayjs';
-import type { FC } from 'react';
+import type { FC, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { request } from '@/api/request';
 import ContractFilesPanel from '@/components/ContractFilesPanel';
@@ -144,7 +146,7 @@ const LOG_FIELD_LABELS: Record<string, string> = {
   main_contract_id: '关联总包合同',
   main_contract_name: '关联总包合同',
   contract_name: '分包合同名称',
-  type: '分包类型',
+  type: '类型',
   status: '合同状态',
   contract_amt: '合同金额',
   settle_amt: '结算金额',
@@ -729,6 +731,33 @@ const BasicInfoCard: FC<{ record: SubContractDetailRecord }> = ({ record }) => {
     },
   ];
 
+  /** 卡片配色：主题 token 浅背景 + 主色圆形图标，四张卡各自呼应业务语义 */
+  const statAccents: Record<
+    string,
+    { bg: string; iconBg: string; icon: ReactNode }
+  > = {
+    contract: {
+      bg: token.colorPrimaryBg,
+      iconBg: token.colorPrimary,
+      icon: <FileTextOutlined />,
+    },
+    settle: {
+      bg: token.colorInfoBg,
+      iconBg: token.colorInfo,
+      icon: <AccountBookOutlined />,
+    },
+    pay: {
+      bg: token.colorWarningBg,
+      iconBg: token.colorWarning,
+      icon: <DollarOutlined />,
+    },
+    invoice: {
+      bg: token.colorSuccessBg,
+      iconBg: token.colorSuccess,
+      icon: <FileDoneOutlined />,
+    },
+  };
+
   const durationDays =
     record.start_date && record.finish_date
       ? dayjs(record.finish_date).diff(dayjs(record.start_date), 'day')
@@ -835,6 +864,7 @@ const BasicInfoCard: FC<{ record: SubContractDetailRecord }> = ({ record }) => {
             const hasValue = Number.isFinite(card.value) && card.value > 0;
             const over =
               card.pct !== null && card.pct !== undefined && card.pct > 100;
+            const accent = statAccents[card.key];
             const title = card.hint ? (
               <Tooltip title={card.hint}>
                 <span style={{ cursor: 'help' }}>{card.label}</span>
@@ -846,20 +876,45 @@ const BasicInfoCard: FC<{ record: SubContractDetailRecord }> = ({ record }) => {
               <Col key={card.key} xs={24} sm={12} xl={6}>
                 <Card
                   size="small"
-                  style={{ height: '100%' }}
-                  styles={{ body: { padding: '12px 16px' } }}
+                  hoverable
+                  variant="borderless"
+                  style={{ height: '100%', borderRadius: 10 }}
+                  styles={{
+                    body: { padding: '14px 16px' },
+                    root: { background: accent?.bg },
+                  }}
                 >
-                  <Statistic
-                    title={title}
-                    value={hasValue ? card.value : '-'}
-                    prefix={hasValue ? '¥' : undefined}
-                    precision={hasValue ? 2 : undefined}
-                    styles={{ content: { fontSize: 18, fontWeight: 500 } }}
-                  />
+                  <Flex align="center" justify="space-between" gap={8}>
+                    <Statistic
+                      title={title}
+                      value={hasValue ? card.value : '-'}
+                      prefix={hasValue ? '¥' : undefined}
+                      precision={hasValue ? 2 : undefined}
+                      styles={{
+                        content: {
+                          fontSize: 18,
+                          fontWeight: 600,
+                          color: over ? token.colorError : undefined,
+                        },
+                      }}
+                    />
+                    {accent ? (
+                      <Avatar
+                        shape="circle"
+                        size={40}
+                        icon={accent.icon}
+                        style={{
+                          flexShrink: 0,
+                          background: accent.iconBg,
+                          color: token.colorTextLightSolid,
+                        }}
+                      />
+                    ) : null}
+                  </Flex>
                   <div
                     style={{
                       minHeight: 22,
-                      marginTop: 4,
+                      marginTop: 6,
                       display: 'flex',
                       alignItems: 'center',
                     }}
@@ -870,6 +925,8 @@ const BasicInfoCard: FC<{ record: SubContractDetailRecord }> = ({ record }) => {
                         format={() => `${(card.pct ?? 0).toFixed(2)}%`}
                         status={over ? 'exception' : 'normal'}
                         size={['100%', 6]}
+                        strokeColor={over ? token.colorError : accent?.iconBg}
+                        railColor={token.colorBgContainer}
                         style={{ marginBottom: 0 }}
                       />
                     ) : card.caption ? (

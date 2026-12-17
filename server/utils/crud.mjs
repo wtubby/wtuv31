@@ -448,6 +448,11 @@ export function createCrudRouter(config) {
         }
         values[field.name] = derivedRows[0].v;
       }
+      // 计算字段：按提交值派生写入（如收款状态根据到账日期自动判定）
+      for (const computed of config.computedFields ?? []) {
+        if (typeof computed.derive !== 'function') continue;
+        values[computed.name] = computed.derive(values);
+      }
 
       // 数据范围校验：新建记录归属组织必须在当前用户可见范围内
       if (orgField && !isOrgInScope(req.currentUser, values[orgField])) {
@@ -631,6 +636,26 @@ export function createCrudRouter(config) {
           changes[field.name] = {
             before: existing[field.name] ?? null,
             after: targetValue,
+          };
+        }
+      }
+
+      // 计算字段：按合并后的最新值派生写入（如收款状态根据到账日期自动判定）
+      for (const computed of config.computedFields ?? []) {
+        if (typeof computed.derive !== 'function') continue;
+        const nextValue = computed.derive({ ...existing, ...merged });
+        merged[computed.name] = nextValue;
+        const computedField =
+          (config.fields ?? []).find((field) => field.name === computed.name) ??
+          { type: 'enum' };
+        if (
+          isChanged(computedField, existing[computed.name], nextValue)
+        ) {
+          updates.push(`\`${computed.name}\` = ?`);
+          params.push(nextValue);
+          changes[computed.name] = {
+            before: existing[computed.name] ?? null,
+            after: nextValue,
           };
         }
       }

@@ -210,7 +210,7 @@ const MainContractPage: React.FC = () => {
     {
       title: '收款',
       dataIndex: 'received_amt',
-      width: 106,
+      width: 120,
       search: false,
       align: 'right',
       render: (_, record) => (
@@ -223,7 +223,7 @@ const MainContractPage: React.FC = () => {
     {
       title: '开票',
       dataIndex: 'invoiced_amt',
-      width: 106,
+      width: 120,
       search: false,
       align: 'right',
       render: (_, record) => (

@@ -258,10 +258,12 @@ const FILE_SELECT = `SELECT f.id, f.org_id, f.file_module, f.file_tag, f.record_
   f.main_contract_id, f.sub_contract_id, f.orig_filename, f.size, f.file_type,
   f.file_path, f.version, f.remarks, f.creator_id, f.created_at, f.updated_at,
   ft.tag_name, ft.sort_no AS tag_sort_no, u.full_name AS creator_name,
+  fm.description AS file_module_label,
   mc.contract_name AS main_contract_name, sc.contract_name AS sub_contract_name
   FROM files f
   LEFT JOIN file_tags ft ON ft.tag_key = f.file_tag
   LEFT JOIN users u ON u.id = f.creator_id
+  LEFT JOIN file_modules fm ON fm.file_module = f.file_module
   LEFT JOIN main_contracts mc ON mc.id = f.main_contract_id
   LEFT JOIN sub_contracts sc ON sc.id = f.sub_contract_id`;
 
@@ -377,7 +379,46 @@ router.get('/', async (req, res) => {
       }
     }
 
+    if (req.query.search) {
+      where.push(
+        '(f.orig_filename LIKE ? OR mc.contract_name LIKE ? OR sc.contract_name LIKE ?)',
+      );
+      const kw = `%${String(req.query.search).trim()}%`;
+      params.push(kw, kw, kw);
+    }
+
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // 仅当显式传入分页参数时启用分页；合同附件面板等调用方不传分页仍返回全量
+    const hasPaging =
+      req.query.current !== undefined || req.query.pageSize !== undefined;
+    if (hasPaging) {
+      const current = Math.max(
+        Number.parseInt(req.query.current, 10) || 1,
+        1,
+      );
+      const pageSize = Math.min(
+        Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
+        100,
+      );
+      const [[countRow]] = await pool.query(
+        `SELECT COUNT(*) AS total FROM files f
+         LEFT JOIN main_contracts mc ON mc.id = f.main_contract_id
+         LEFT JOIN sub_contracts sc ON sc.id = f.sub_contract_id
+         ${whereSql}`,
+        params,
+      );
+      const rows = await query(
+        `${FILE_SELECT} ${whereSql} ORDER BY f.created_at DESC, f.id DESC LIMIT ? OFFSET ?`,
+        [...params, pageSize, (current - 1) * pageSize],
+      );
+      const data = rows.map(mapFileRow);
+      res.send({
+        success: true,
+        data,
+        total: Number(countRow?.total ?? 0),
+      });
+      return;
+    }
     const rows = await query(
       `${FILE_SELECT} ${whereSql} ORDER BY f.created_at DESC, f.id DESC`,
       params,

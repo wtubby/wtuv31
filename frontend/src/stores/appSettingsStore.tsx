@@ -11,6 +11,7 @@ import {
 import { queryPublicSettings } from '@/api/settings';
 
 export const DEFAULT_SYSTEM_NAME = '工程财务管理系统';
+const DEFAULT_FAVICON = '/logo.png';
 
 interface AppSettingsContextValue {
   systemName: string;
@@ -28,6 +29,16 @@ function normalizeName(value: string | null | undefined): string {
 function normalizeLogo(value: string | null | undefined): string | null {
   const text = value?.trim();
   return text ? text : null;
+}
+
+function updateFavicon(href: string) {
+  let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = 'icon';
+    document.head.appendChild(link);
+  }
+  link.href = href;
 }
 
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
@@ -60,6 +71,25 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.title = systemName;
   }, [systemName]);
+
+  useEffect(() => {
+    if (!systemLogo) {
+      updateFavicon(DEFAULT_FAVICON);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) updateFavicon(systemLogo);
+    };
+    img.onerror = () => {
+      if (!cancelled) updateFavicon(DEFAULT_FAVICON);
+    };
+    img.src = systemLogo;
+    return () => {
+      cancelled = true;
+    };
+  }, [systemLogo]);
 
   const value = useMemo<AppSettingsContextValue>(
     () => ({ systemName, systemLogo, refreshSettings }),
