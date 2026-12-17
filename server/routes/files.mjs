@@ -35,7 +35,7 @@ const CONTENT_TYPES = {
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 /** 业务错误统一格式（JSON 接口默认 HTTP 200 + success:false） */
-function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
+export function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
   res.status(httpStatus).send({
     success: false,
     data: null,
@@ -44,7 +44,7 @@ function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
   });
 }
 
-function bizError(errorMessage, errorCode = '400', httpStatus = 200) {
+export function bizError(errorMessage, errorCode = '400', httpStatus = 200) {
   const error = new Error(errorMessage);
   error.isBiz = true;
   error.errorCode = errorCode;
@@ -52,7 +52,7 @@ function bizError(errorMessage, errorCode = '400', httpStatus = 200) {
   return error;
 }
 
-function parseId(value) {
+export function parseId(value) {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
@@ -76,7 +76,7 @@ function normalizeText(raw, { maxLength, label, required = false } = {}) {
 }
 
 /** 数据库/浏览器上传文件名可能是 latin1 乱码，尽力还原为 UTF-8 中文 */
-function decodeOriginalName(rawName) {
+export function decodeOriginalName(rawName) {
   const raw = String(rawName ?? '');
   if (!raw) return 'unnamed';
   let name = raw;
@@ -91,15 +91,15 @@ function decodeOriginalName(rawName) {
   return name.slice(0, 255) || 'unnamed';
 }
 
-function extOf(filename) {
+export function extOf(filename) {
   return path.extname(filename).toLowerCase().slice(1);
 }
 
-function contentTypeOf(ext) {
+export function contentTypeOf(ext) {
   return CONTENT_TYPES[ext] || 'application/octet-stream';
 }
 
-function contentDisposition(type, filename) {
+export function contentDisposition(type, filename) {
   const fallback = String(filename || 'download')
     .replace(/[^\x20-\x7e]/g, '_')
     .replace(/["\\]/g, '_');
@@ -108,7 +108,7 @@ function contentDisposition(type, filename) {
 }
 
 /** 解析物理文件绝对路径，禁止越出上传根目录 */
-function resolvePhysicalPath(uploadRoot, relativePath) {
+export function resolvePhysicalPath(uploadRoot, relativePath) {
   if (!relativePath) return null;
   const root = path.resolve(uploadRoot);
   const abs = path.resolve(root, String(relativePath));
@@ -116,7 +116,7 @@ function resolvePhysicalPath(uploadRoot, relativePath) {
   return abs;
 }
 
-async function unlinkQuiet(filePath) {
+export async function unlinkQuiet(filePath) {
   if (!filePath) return;
   try {
     await fs.promises.unlink(filePath);
@@ -127,7 +127,7 @@ async function unlinkQuiet(filePath) {
   }
 }
 
-async function cleanupList(paths) {
+export async function cleanupList(paths) {
   await Promise.all(Array.from(new Set(paths.filter(Boolean))).map(unlinkQuiet));
 }
 
@@ -176,7 +176,7 @@ function archiveSafeName(name) {
 }
 
 /** 将 multer 临时文件移动到最终物理路径（同盘 rename，跨盘回退 copy+unlink） */
-async function moveFile(src, dest) {
+export async function moveFile(src, dest) {
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   try {
     await fs.promises.rename(src, dest);
@@ -254,7 +254,7 @@ function collectUploadedFiles(req) {
   return files;
 }
 
-const FILE_SELECT = `SELECT f.id, f.org_id, f.file_module, f.file_tag, f.record_id,
+export const FILE_SELECT = `SELECT f.id, f.org_id, f.file_module, f.file_tag, f.record_id,
   f.main_contract_id, f.sub_contract_id, f.orig_filename, f.size, f.file_type,
   f.file_path, f.version, f.remarks, f.creator_id, f.created_at, f.updated_at,
   ft.tag_name, ft.sort_no AS tag_sort_no, u.full_name AS creator_name,
@@ -272,7 +272,7 @@ async function fetchFileById(conn, id) {
   return rows[0] ?? null;
 }
 
-function mapFileRow(row) {
+export function mapFileRow(row) {
   return {
     ...row,
     size: Number(row.size),

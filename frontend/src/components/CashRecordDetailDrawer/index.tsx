@@ -1,6 +1,7 @@
 import {
   BookOutlined,
   HistoryOutlined,
+  PaperClipOutlined,
   SwapOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons';
@@ -31,6 +32,7 @@ import { request } from '@/api/request';
 import OperationLogPanel, {
   type OperationLogRow,
 } from '@/components/OperationLogPanel';
+import RecordFilesField from '@/components/RecordFilesField';
 import {
   CONTRACT_STATUS,
   type EnumDict,
@@ -679,6 +681,19 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
                     },
                   };
                 }}
+              />
+            </Card>
+          ),
+        },
+        {
+          key: 'attachments',
+          label: '附件',
+          icon: <PaperClipOutlined />,
+          children: (
+            <Card>
+              <RecordFilesField
+                biz={variant === 'receipt' ? 'receive' : 'pay'}
+                recordId={displayData.id}
               />
             </Card>
           ),

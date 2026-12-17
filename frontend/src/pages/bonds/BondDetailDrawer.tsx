@@ -1,6 +1,7 @@
-import { Tag, Typography } from 'antd';
+import { Card, Tag, Typography } from 'antd';
 import type { FC } from 'react';
 import DetailDrawer from '@/components/DetailDrawer';
+import RecordFilesField from '@/components/RecordFilesField';
 import {
   BOND_ACTUAL_FORM,
   BOND_PLAN_FORM,
@@ -191,7 +192,11 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
         children: row.updated_at ?? '-',
       },
     ]}
-  />
+  >
+    <Card size="small">
+      <RecordFilesField biz="bond" recordId={record?.id ?? null} />
+    </Card>
+  </DetailDrawer>
 );
 
 export default BondDetailDrawer;

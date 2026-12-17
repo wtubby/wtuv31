@@ -21,7 +21,9 @@ import {
   outInvoiceDetailRouter,
 } from './routes/invoiceDetail.mjs';
 import logsRouter from './routes/logs.mjs';
+import ocrRouter from './routes/ocr.mjs';
 import optionsRouter from './routes/options.mjs';
+import recordFilesRouter from './routes/recordFiles.mjs';
 import usersRouter from './routes/users.mjs';
 
 const app = express();
@@ -81,6 +83,8 @@ app.use('/api/options', optionsRouter);
 app.use('/api/logs', logsRouter);
 app.use('/api/bank-accounts', bankAccountsRouter);
 app.use('/api/files', filesRouter);
+app.use('/api/record-files', recordFilesRouter);
+app.use('/api/ocr', ocrRouter);
 app.use('/api/main', mainContractDetailRouter);
 app.use('/api/sub', subContractDetailRouter);
 app.use('/api/out', outInvoiceDetailRouter);

@@ -25,7 +25,11 @@ import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
 import type { FC, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RecordBiz } from '@/api/recordFiles';
 import { request } from '@/api/request';
+import RecordFilesField, {
+  type RecordFilesFieldApi,
+} from '../RecordFilesField';
 
 export interface CrudOption {
   label: string;
@@ -165,6 +169,8 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   /** horizontal 布局下标签列固定宽度（px），默认 120 */
   formLabelWidth?: number;
   scrollX?: number;
+  /** 表格分页默认每页条数，默认 10 */
+  pageSize?: number;
   /** 新建/编辑弹窗是否用两列布局，默认 true */
   twoColumn?: boolean;
   /** 追加到操作列的其他按钮（显示在编辑/删除之前） */
@@ -192,8 +198,18 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   formExtra?: (context: { record: T | null; form: FormInstance }) => ReactNode;
   /** 表单之外、容器内的追加内容（渲染在 Form 之后，可包含独立 Form 组件） */
   afterForm?: (context: { record: T | null }) => ReactNode;
+  /**
+   * 业务记录通用附件区：配置后在表单内渲染附件组件，
+   * 新建保存成功后自动补传暂存附件；enableOcr 仅发票使用
+   */
+  recordFiles?: {
+    biz: RecordBiz;
+    enableOcr?: boolean;
+  };
   /** 工具栏内联筛选（配置后隐藏顶部搜索表单，筛选值变化自动回第一页并重新查询） */
   toolbarFilters?: CrudToolbarFilter[];
+  /** 工具栏筛选初始值（用于从其它页面带查询参数跳转进来时预置筛选） */
+  initialFilters?: Record<string, unknown>;
   /** 空状态文案：有筛选条件时 / 无筛选条件时 */
   emptyText?: { filtered: string; empty: string };
 }
@@ -338,6 +354,35 @@ function findFieldOptions(
   return url ? (optionsMap[url] ?? []) : [];
 }
 
+/** 过滤空值的工具栏初始筛选 */
+function normalizeInitialFilters(
+  input?: Record<string, unknown>,
+): Record<string, unknown> {
+  const initial: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input ?? {})) {
+    if (value !== undefined && value !== null && value !== '') {
+      initial[key] = value;
+    }
+  }
+  return initial;
+}
+
+/** 按初始筛选值解析 keyword 输入框的回显内容 */
+function initialKeywordInputs(
+  toolbarFilters: CrudToolbarFilter[] | undefined,
+  values: Record<string, unknown>,
+): Record<string, string> {
+  const inputs: Record<string, string> = {};
+  for (const filter of toolbarFilters ?? []) {
+    if (filter.type !== 'keyword') continue;
+    const value = values[filter.name];
+    if (value !== undefined && value !== null) {
+      inputs[filter.name] = String(value);
+    }
+  }
+  return inputs;
+}
+
 function CrudPage<T extends Record<string, unknown>>({
   title,
   apiBase,
@@ -349,6 +394,7 @@ function CrudPage<T extends Record<string, unknown>>({
   formLayout = 'horizontal',
   formLabelWidth = 120,
   scrollX,
+  pageSize = 10,
   twoColumn = true,
   extraActions,
   actionColumnWidth = 130,
@@ -358,11 +404,14 @@ function CrudPage<T extends Record<string, unknown>>({
   onCreated,
   formExtra,
   afterForm,
+  recordFiles,
   toolbarFilters,
+  initialFilters,
   emptyText,
 }: CrudPageProps<T>) {
   const { message } = App.useApp();
   const actionRef = useRef<ActionType | null>(null);
+  const recordFilesRef = useRef<RecordFilesFieldApi | null>(null);
   const [optionsMap, setOptionsMap] = useState<Record<string, CrudOption[]>>(
     {},
   );
@@ -373,10 +422,32 @@ function CrudPage<T extends Record<string, unknown>>({
   const [form] = Form.useForm();
   const hasToolbarFilters = Boolean(toolbarFilters?.length);
   // 工具栏筛选值：keyword 防抖后才写入，所有筛选值变化都会随 params 触发重新查询
-  const [filterValues, setFilterValues] = useState<Record<string, unknown>>({});
-  const [keywordInputs, setKeywordInputs] = useState<Record<string, string>>(
-    {},
+  const [filterValues, setFilterValues] = useState<Record<string, unknown>>(
+    () => normalizeInitialFilters(initialFilters),
   );
+  const [keywordInputs, setKeywordInputs] = useState<Record<string, string>>(
+    () =>
+      initialKeywordInputs(
+        toolbarFilters,
+        normalizeInitialFilters(initialFilters),
+      ),
+  );
+  // 跳转带来的查询参数变化时同步预置筛选与输入框回显（如从单位管理跳到合同列表）
+  const initialFiltersKey = JSON.stringify(
+    normalizeInitialFilters(initialFilters),
+  );
+  useEffect(() => {
+    const next = JSON.parse(initialFiltersKey) as Record<string, unknown>;
+    setFilterValues((prev) =>
+      JSON.stringify(prev) === initialFiltersKey ? prev : next,
+    );
+    setKeywordInputs((prev) => {
+      const nextInputs = initialKeywordInputs(toolbarFilters, next);
+      return JSON.stringify(prev) === JSON.stringify(nextInputs)
+        ? prev
+        : nextInputs;
+    });
+  }, [initialFiltersKey, toolbarFilters]);
   const filterTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {},
   );
@@ -607,6 +678,7 @@ function CrudPage<T extends Record<string, unknown>>({
 
     setSaving(true);
     try {
+      let savedRecord: T | null = null;
       const id = editing?.[rowKey];
       if (editing && id !== undefined && id !== null) {
         const res = await request<{ success: boolean; data: T }>(
@@ -617,8 +689,9 @@ function CrudPage<T extends Record<string, unknown>>({
           },
         );
         message.success('已更新');
-        if (res?.data) {
-          await onUpdated?.(res.data, values);
+        savedRecord = res?.data ?? null;
+        if (savedRecord) {
+          await onUpdated?.(savedRecord, values);
         }
       } else {
         const res = await request<{ success: boolean; data: T }>(apiBase, {
@@ -626,8 +699,27 @@ function CrudPage<T extends Record<string, unknown>>({
           data: payload,
         });
         message.success('已创建');
+        savedRecord = res?.data ?? null;
         if (onCreated) {
-          await onCreated(res?.data ?? null, values);
+          await onCreated(savedRecord, values);
+        }
+      }
+      // 新建态暂存的附件在记录保存成功后补传绑定
+      if (recordFiles && recordFilesRef.current) {
+        const targetId = savedRecord?.[rowKey] ?? editing?.[rowKey];
+        if (targetId !== undefined && targetId !== null) {
+          try {
+            const result = await recordFilesRef.current.uploadPending(
+              Number(targetId),
+            );
+            if (result.failed > 0) {
+              message.warning(
+                `有 ${result.failed} 个附件上传失败，请编辑该${title}后重新上传`,
+              );
+            }
+          } catch {
+            message.warning(`附件上传失败，请编辑该${title}后重新上传`);
+          }
         }
       }
       setModalOpen(false);
@@ -853,6 +945,24 @@ function CrudPage<T extends Record<string, unknown>>({
         })}
       </Row>
       {formExtra ? formExtra({ record: editing, form }) : null}
+      {recordFiles ? (
+        <div style={{ marginTop: 16 }}>
+          <RecordFilesField
+            ref={recordFilesRef}
+            biz={recordFiles.biz}
+            enableOcr={recordFiles.enableOcr}
+            recordId={
+              editing &&
+              editing[rowKey] !== undefined &&
+              editing[rowKey] !== null
+                ? Number(editing[rowKey])
+                : null
+            }
+            form={form}
+            deferUpload
+          />
+        </div>
+      ) : null}
     </Form>
   );
 
@@ -863,6 +973,7 @@ function CrudPage<T extends Record<string, unknown>>({
         actionRef={actionRef}
         rowKey={rowKey}
         scroll={scrollX ? { x: scrollX } : undefined}
+        pagination={{ defaultPageSize: pageSize }}
         search={hasToolbarFilters ? false : { labelWidth: 'auto' }}
         toolbar={
           hasToolbarFilters

@@ -271,6 +271,7 @@ const ReceivePage: React.FC = () => {
           empty: '还没有收款记录，请先有总包合同后再登记收款',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'receive' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}

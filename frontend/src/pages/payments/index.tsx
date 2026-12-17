@@ -364,6 +364,7 @@ const PayPage: React.FC = () => {
           empty: '还没有付款记录，请先有分包合同后再登记付款',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'pay' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}

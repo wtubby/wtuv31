@@ -444,10 +444,17 @@ const BOND_COLUMNS: TableProps<RelatedRow>['columns'] = [
   },
 ];
 
+/** 资料归档只展示合同自身归档模块，业务单据附件模块（发票/收款/付款/担保等）不在下拉出现 */
+const ARCHIVE_FILE_MODULE_KEYS = new Set([
+  'main_contract',
+  'guarantee',
+  'settlement',
+  'other',
+]);
+
 const FILE_MODULE_OPTIONS_FALLBACK = [
-  { value: 'contract', label: '合同正文与附件' },
+  { value: 'main_contract', label: '合同正文与附件' },
   { value: 'guarantee', label: '担保与保证金凭证' },
-  { value: 'invoice', label: '发票及税务资料' },
   { value: 'settlement', label: '结算与计量资料' },
   { value: 'other', label: '其他资料' },
 ];
@@ -457,7 +464,7 @@ const ContractFilesTab: FC<{ contractId: number }> = ({ contractId }) => {
   const [modules, setModules] = useState<{ value: string; label: string }[]>(
     FILE_MODULE_OPTIONS_FALLBACK,
   );
-  const [moduleKey, setModuleKey] = useState('contract');
+  const [moduleKey, setModuleKey] = useState('main_contract');
 
   useEffect(() => {
     let cancelled = false;
@@ -468,7 +475,7 @@ const ContractFilesTab: FC<{ contractId: number }> = ({ contractId }) => {
       .then((res) => {
         if (cancelled) return;
         const rows = (res.data ?? [])
-          .filter((item) => item.host_scope !== 'SUB')
+          .filter((item) => ARCHIVE_FILE_MODULE_KEYS.has(item.value))
           .map(({ value, label }) => ({ value, label }));
         if (rows.length > 0) {
           setModules(rows);

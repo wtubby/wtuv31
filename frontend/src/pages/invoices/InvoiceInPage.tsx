@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Typography } from 'antd';
+import { Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type {
   CrudFieldConfig,
@@ -7,6 +7,7 @@ import type {
   CrudToolbarFilter,
 } from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
+import { taxRateColor } from '@/constants/enums';
 import InvoiceInDetailDrawer from './InvoiceInDetailDrawer';
 
 interface InvoiceInRow {
@@ -123,6 +124,7 @@ const InvoiceInPage: React.FC = () => {
       dataIndex: 'inv_date',
       width: 94,
       sorter: true,
+      defaultSortOrder: 'descend',
       search: false,
       render: (_, record) => record.inv_date ?? '-',
     },
@@ -154,17 +156,19 @@ const InvoiceInPage: React.FC = () => {
       align: 'right',
     },
     {
-      title: '税率(%)',
+      title: '税率',
       dataIndex: 'tax_rate',
-      width: 72,
+      width: 70,
       search: false,
-      align: 'right',
+      align: 'center',
       render: (_, record) =>
         record.tax_rate === null ||
         record.tax_rate === undefined ||
-        record.tax_rate === ''
-          ? '-'
-          : `${record.tax_rate}%`,
+        record.tax_rate === '' ? (
+          '-'
+        ) : (
+          <Tag color={taxRateColor(record.tax_rate)}>{record.tax_rate}%</Tag>
+        ),
     },
     {
       title: '销售方',
@@ -183,7 +187,7 @@ const InvoiceInPage: React.FC = () => {
     {
       title: '备注',
       dataIndex: 'remarks',
-      width: 140,
+      width: 200,
       search: false,
       ellipsis: true,
       render: (_, record) => record.remarks || '-',
@@ -207,6 +211,7 @@ const InvoiceInPage: React.FC = () => {
           empty: '还没有进项发票，请先有分包合同后再登记',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'in', enableOcr: true }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}

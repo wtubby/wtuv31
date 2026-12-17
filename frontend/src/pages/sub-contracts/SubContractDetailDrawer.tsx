@@ -494,6 +494,9 @@ const RelatedTable: FC<{
   );
 };
 
+/** 合同附件只展示分包合同自身归档模块，业务单据附件模块不在下拉出现 */
+const ARCHIVE_FILE_MODULE_KEYS = new Set(['sub_contract']);
+
 const FILE_MODULE_FALLBACK: FileModuleOption[] = [
   { value: 'sub_contract', label: '分包合同附件', host_scope: 'SUB' },
 ];
@@ -515,9 +518,11 @@ const SubContractFilesTab: FC<{
     )
       .then((res) => {
         if (cancelled) return;
-        const rows = (res.data ?? []).filter(
-          (item) => item.host_scope === 'SUB' || item.host_scope === 'BOTH',
-        );
+        const rows = (res.data ?? [])
+          .filter(
+            (item) => item.host_scope === 'SUB' || item.host_scope === 'BOTH',
+          )
+          .filter((item) => ARCHIVE_FILE_MODULE_KEYS.has(item.value));
         if (rows.length > 0) {
           setModules(rows);
           setModuleKey((prev) =>

@@ -1,6 +1,7 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { App, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   BankAccountsPanel,
   createFirstBankAccount,
@@ -18,6 +19,7 @@ import {
   enumColor,
   enumText,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
 import CompanyDetailDrawer from './CompanyDetailDrawer';
 
 interface CompanyRow {
@@ -85,6 +87,8 @@ const fields: CrudFieldConfig[] = [
 
 const CompanyPage: React.FC = () => {
   const { message } = App.useApp();
+  const navigate = useNavigate();
+  const { canAccessModule } = useAuth();
   const [detail, setDetail] = useState<CompanyRow | null>(null);
   const [accountSeq, setAccountSeq] = useState(0);
   const crudRef = useRef<CrudPageApi<CompanyRow> | null>(null);
@@ -144,7 +148,7 @@ const CompanyPage: React.FC = () => {
     {
       title: '状态',
       dataIndex: 'is_active',
-      width: 90,
+      width: 64,
       search: false,
       render: (_, record) => (
         <Tag color={enumColor(ACTIVE_STATUS, record.is_active)}>
@@ -176,7 +180,7 @@ const CompanyPage: React.FC = () => {
     {
       title: '成立时间',
       dataIndex: 'establish_date',
-      width: 120,
+      width: 100,
       search: false,
       render: (_, record) => record.establish_date ?? '-',
     },
@@ -189,6 +193,52 @@ const CompanyPage: React.FC = () => {
       render: (_, record) => record.address || '-',
     },
 
+    {
+      title: '总包',
+      dataIndex: 'main_contract_count',
+      width: 50,
+      align: 'center',
+      search: false,
+      render: (_, record) => {
+        const count = record.main_contract_count ?? 0;
+        if (!count || !canAccessModule('main')) {
+          return count;
+        }
+        // 跳转到总包合同列表，用当前单位名称预置关键字筛选（单位名称唯一）
+        return (
+          <Typography.Link
+            onClick={() =>
+              navigate(`/main?keyword=${encodeURIComponent(record.name)}`)
+            }
+          >
+            {count}
+          </Typography.Link>
+        );
+      },
+    },
+    {
+      title: '分包',
+      dataIndex: 'sub_contract_count',
+      width: 50,
+      align: 'center',
+      search: false,
+      render: (_, record) => {
+        const count = record.sub_contract_count ?? 0;
+        if (!count || !canAccessModule('sub')) {
+          return count;
+        }
+        // 跳转到分包合同列表，用当前单位名称预置关键字筛选（单位名称唯一）
+        return (
+          <Typography.Link
+            onClick={() =>
+              navigate(`/sub?keyword=${encodeURIComponent(record.name)}`)
+            }
+          >
+            {count}
+          </Typography.Link>
+        );
+      },
+    },
     {
       title: '备注',
       dataIndex: 'remarks',
@@ -209,7 +259,7 @@ const CompanyPage: React.FC = () => {
         formMode="drawer"
         formLabelWidth={160}
         modalWidth={860}
-        scrollX={1400}
+        scrollX={1304}
         hideActionColumn
         toolbarFilters={toolbarFilters}
         emptyText={{

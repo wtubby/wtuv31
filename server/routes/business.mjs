@@ -438,7 +438,7 @@ const CONFIGS = [
     labelField: 'inv_no',
     orgField: 'org_id',
     keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
-    orderBy: 't.id DESC',
+    orderBy: 't.inv_date DESC, t.id DESC',
     uniqueRules: [{ key: 'uk_inv_in_no', message: '发票号码+发票代码已存在' }],
     joins: [
       {
@@ -520,7 +520,7 @@ const CONFIGS = [
     labelField: 'inv_no',
     orgField: 'org_id',
     keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
-    orderBy: 't.id DESC',
+    orderBy: 't.inv_date DESC, t.id DESC',
     uniqueRules: [{ key: 'uk_inv_out_no', message: '发票号码+发票代码已存在' }],
     joins: [
       {
@@ -740,6 +740,17 @@ const CONFIGS = [
     labelField: 'name',
     keywordColumns: ['t.name', 't.credit_code'],
     orderBy: 't.id DESC',
+    // 单位关联合同数量：作为发包单位挂总包合同、作为分包/供应单位挂分包合同的条数
+    extraColumns: [
+      {
+        alias: 'main_contract_count',
+        expr: '(SELECT COUNT(*) FROM main_contracts mc WHERE mc.client_id = t.id)',
+      },
+      {
+        alias: 'sub_contract_count',
+        expr: '(SELECT COUNT(*) FROM sub_contracts sc WHERE sc.vendor_id = t.id)',
+      },
+    ],
     uniqueRules: [
       { key: 'uk_company_credit', message: '统一社会信用代码已存在' },
     ],

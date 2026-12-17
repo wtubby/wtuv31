@@ -1,6 +1,7 @@
 import {
   BookOutlined,
   HistoryOutlined,
+  PaperClipOutlined,
   PrinterOutlined,
   SwapOutlined,
   UnorderedListOutlined,
@@ -32,6 +33,7 @@ import { request } from '@/api/request';
 import OperationLogPanel, {
   type OperationLogRow,
 } from '@/components/OperationLogPanel';
+import RecordFilesField from '@/components/RecordFilesField';
 import { CONTRACT_STATUS, enumColor, enumText } from '@/constants/enums';
 import InvoiceOutPrintTemplate, {
   printInvoiceOutTemplate,
@@ -635,6 +637,19 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
                     },
                   };
                 }}
+              />
+            </Card>
+          ),
+        },
+        {
+          key: 'attachments',
+          label: '发票附件',
+          icon: <PaperClipOutlined />,
+          children: (
+            <Card>
+              <RecordFilesField
+                biz={variant === 'in' ? 'in' : 'out'}
+                recordId={displayData.id}
               />
             </Card>
           ),

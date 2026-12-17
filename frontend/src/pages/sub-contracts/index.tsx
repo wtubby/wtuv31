@@ -2,7 +2,8 @@ import { SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
 import { App, Button, Tag, Tooltip, theme } from 'antd';
 import type { ReactNode } from 'react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import AmountProgress from '@/components/AmountProgress';
 import type {
   CrudFieldConfig,
@@ -75,6 +76,8 @@ const fields: CrudFieldConfig[] = [
     label: '分包类型',
     type: 'segmented',
     required: true,
+    // Segmented 在 value 为 undefined 时仍会高亮首项，必须显式写入默认值，否则表单校验拿不到值
+    defaultValue: 'specialty',
     block: true,
     span: 10,
     options: [
@@ -107,8 +110,6 @@ const fields: CrudFieldConfig[] = [
   { name: 'sign_date', label: '签约日期', type: 'date' },
   { name: 'settle_amt', label: '结算金额', type: 'decimal' },
   { name: 'settle_date', label: '结算日期', type: 'date' },
-  { name: 'start_date', label: '开工日期', type: 'date' },
-  { name: 'finish_date', label: '竣工日期', type: 'date' },
   {
     name: 'remarks',
     label: '备注',
@@ -147,8 +148,15 @@ const BOND_ICONS: Record<string, ReactNode> = {
 const SubContractPage: React.FC = () => {
   const { message } = App.useApp();
   const { token } = theme.useToken();
+  const [searchParams] = useSearchParams();
   const [detail, setDetail] = useState<SubContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<SubContractRow> | null>(null);
+  // 从单位管理「分包」数量跳转而来时，用单位名称预置关键字筛选
+  const keyword = searchParams.get('keyword');
+  const initialFilters = useMemo(
+    () => (keyword ? { keyword } : undefined),
+    [keyword],
+  );
 
   /** 新建分包合同后，按表单中填写的担保约定创建下游担保（待登记） */
   const handleCreated = async (
@@ -389,11 +397,13 @@ const SubContractPage: React.FC = () => {
         scrollX={1000}
         hideActionColumn
         toolbarFilters={toolbarFilters}
+        initialFilters={initialFilters}
         emptyText={{
           filtered: '没有符合条件的合同，试试调整筛选条件',
           empty: '还没有分包合同，请先从总包合同页面创建',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'sub' }}
         onUpdated={handleUpdated}
         onCreated={handleCreated}
         formExtra={({ record, form }) => (

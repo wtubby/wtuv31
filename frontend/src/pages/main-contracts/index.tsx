@@ -1,6 +1,7 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { Button, Tag } from 'antd';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import AmountProgress from '@/components/AmountProgress';
 import type {
   CrudFieldConfig,
@@ -69,11 +70,11 @@ const fields: CrudFieldConfig[] = [
     type: 'decimal',
     required: true,
   },
-  { name: 'settle_amt', label: '结算金额', type: 'decimal' },
   { name: 'sign_date', label: '签约日期', type: 'date' },
+  { name: 'settle_amt', label: '结算金额', type: 'decimal' },
+  { name: 'settle_date', label: '结算日期', type: 'date' },
   { name: 'start_date', label: '开工日期', type: 'date' },
   { name: 'finish_date', label: '竣工日期', type: 'date' },
-  { name: 'settle_date', label: '结算日期', type: 'date' },
   {
     name: 'warranty_years',
     label: '保修年限（年）',
@@ -105,8 +106,15 @@ const toolbarFilters: CrudToolbarFilter[] = [
 ];
 
 const MainContractPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const [detail, setDetail] = useState<MainContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<MainContractRow> | null>(null);
+  // 从单位管理「总包」数量跳转而来时，用单位名称预置关键字筛选
+  const keyword = searchParams.get('keyword');
+  const initialFilters = useMemo(
+    () => (keyword ? { keyword } : undefined),
+    [keyword],
+  );
 
   const handleDetailEdit = () => {
     if (detail) {
@@ -243,14 +251,17 @@ const MainContractPage: React.FC = () => {
         columns={columns}
         fields={fields}
         formMode="drawer"
+        modalWidth={900}
         scrollX={936}
         hideActionColumn
         toolbarFilters={toolbarFilters}
+        initialFilters={initialFilters}
         emptyText={{
           filtered: '没有符合条件的合同，试试调整筛选条件',
           empty: '还没有总包合同，请先创建单位后再新建总包合同',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'main' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}

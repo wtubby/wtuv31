@@ -170,6 +170,24 @@ export const BANK_ACCOUNT_STATUS: EnumDict = {
 };
 export const BANK_ACCOUNT_STATUS_OPTIONS = toOptions(BANK_ACCOUNT_STATUS);
 
+/** 发票税率标签颜色 */
+export const TAX_RATE_COLOR: Record<string, string> = {
+  '0': 'default',
+  '1': 'cyan',
+  '3': 'blue',
+  '5': 'purple',
+  '6': 'green',
+  '9': 'orange',
+  '13': 'magenta',
+};
+
+export function taxRateColor(value: unknown): string {
+  if (value === null || value === undefined || value === '') {
+    return 'default';
+  }
+  return TAX_RATE_COLOR[String(Number(value))] ?? 'default';
+}
+
 /** 操作日志模块 */
 export const LOG_MODULE: EnumDict = {
   main: { label: '总包合同', color: 'default' },

@@ -327,6 +327,7 @@ const BondPage: React.FC = () => {
           empty: '还没有担保记录，请先创建合同后再登记担保',
         }}
         apiRef={crudRef}
+        recordFiles={{ biz: 'bond' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}

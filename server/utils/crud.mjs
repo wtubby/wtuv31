@@ -1,6 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
+import {
+  RECORD_BIZ_CONFIG,
+  resolveAttachmentHost,
+} from './attachmentHost.mjs';
+import { loadUploadSettings } from './fileSettings.mjs';
 import { writeOpLog } from './opLog.mjs';
 import {
   forbidden,
@@ -198,6 +205,94 @@ function mapCheckConstraintError(error) {
     if (msg.includes(key)) return text;
   }
   return '数据不满足业务约束条件';
+}
+
+function resolveUploadAbsPath(uploadRoot, relativePath) {
+  if (!relativePath) return null;
+  const root = path.resolve(uploadRoot);
+  const abs = path.resolve(root, String(relativePath));
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return abs;
+}
+
+/** 删除业务记录前，事务内清理其附件记录（files）并返回待清理的物理路径 */
+async function cleanupRecordAttachments(conn, moduleKey, recordId, operator) {
+  const bizConfig = RECORD_BIZ_CONFIG[moduleKey];
+  if (!bizConfig) return [];
+  const [rows] = await conn.query(
+    `SELECT id, org_id, file_module, file_tag, record_id, main_contract_id, sub_contract_id,
+            orig_filename, size, file_type, file_path, version, remarks, creator_id
+     FROM files WHERE file_module = ? AND record_id = ? FOR UPDATE`,
+    [bizConfig.fileModule, recordId],
+  );
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  await conn.query('DELETE FROM files WHERE id IN (?)', [ids]);
+  for (const row of rows) {
+    await writeOpLog(conn, {
+      orgId: row.org_id ?? null,
+      module: 'file',
+      recordId: row.id,
+      recordLabel: String(row.orig_filename ?? '').slice(0, 200),
+      action: 'delete',
+      operator,
+      changes: {
+        ...row,
+        size: Number(row.size),
+        version: Number(row.version),
+      },
+    });
+  }
+  return rows.map((row) => row.file_path).filter(Boolean);
+}
+
+/** 事务提交后异步清理附件物理文件（失败不影响接口结果） */
+async function removePhysicalFiles(paths) {
+  if (!paths || paths.length === 0) return;
+  try {
+    const settings = await loadUploadSettings();
+    for (const relPath of paths) {
+      const absPath = resolveUploadAbsPath(settings.uploadRoot, relPath);
+      if (!absPath) continue;
+      fs.promises.unlink(absPath).catch((error) => {
+        if (error?.code !== 'ENOENT') {
+          console.warn(
+            '[crud] 清理业务记录附件物理文件失败:',
+            absPath,
+            error.message,
+          );
+        }
+      });
+    }
+  } catch (error) {
+    console.warn('[crud] 解析业务记录附件物理路径失败:', error.message);
+  }
+}
+
+/** 编辑保存后同步迁移该记录附件的宿主列（关联合同/组织变更） */
+async function syncRecordAttachmentHost(conn, moduleKey, recordId) {
+  const bizConfig = RECORD_BIZ_CONFIG[moduleKey];
+  if (!bizConfig) return;
+  const [[countRow]] = await conn.query(
+    'SELECT COUNT(*) AS cnt FROM files WHERE file_module = ? AND record_id = ?',
+    [bizConfig.fileModule, recordId],
+  );
+  if (Number(countRow?.cnt ?? 0) === 0) return;
+  const host = await resolveAttachmentHost(moduleKey, recordId, {
+    executor: conn,
+  });
+  await conn.query(
+    `UPDATE files
+     SET main_contract_id = ?, sub_contract_id = ?, org_id = ?
+     WHERE file_module = ? AND record_id = ?`,
+    [
+      host.mainContractId,
+      host.subContractId,
+      host.orgId,
+      bizConfig.fileModule,
+      recordId,
+    ],
+  );
 }
 
 /** 生成带 JOIN 的 SELECT 前缀，返回 { selectSql, fromSql } */
@@ -689,6 +784,18 @@ export function createCrudRouter(config) {
       }
 
       const updated = await fetchRowById(conn, config, id);
+      if (RECORD_BIZ_CONFIG[config.moduleKey]) {
+        try {
+          await syncRecordAttachmentHost(conn, config.moduleKey, id);
+        } catch (error) {
+          if (error?.isBiz) {
+            await conn.rollback().catch(() => {});
+            fail(res, error.message, error.errorCode);
+            return;
+          }
+          throw error;
+        }
+      }
       await writeOpLog(conn, {
         orgId: config.orgField ? (updated[config.orgField] ?? null) : null,
         module: config.moduleKey,
@@ -762,6 +869,13 @@ export function createCrudRouter(config) {
         changes: snapshotOf(config, existing),
       });
 
+      const attachmentPaths = await cleanupRecordAttachments(
+        conn,
+        config.moduleKey,
+        id,
+        req.currentUser,
+      );
+
       const deleteSql =
         version === null
           ? `DELETE FROM \`${config.table}\` WHERE id = ?`
@@ -784,6 +898,7 @@ export function createCrudRouter(config) {
       }
 
       await conn.commit();
+      void removePhysicalFiles(attachmentPaths);
       res.send({ success: true, data: {} });
     } catch (error) {
       await conn.rollback().catch(() => {});
