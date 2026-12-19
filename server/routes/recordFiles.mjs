@@ -439,7 +439,7 @@ router.patch('/:id', async (req, res) => {
       if ((existing.file_tag ?? null) !== nextTag) {
         updates.push('file_tag = ?');
         params.push(nextTag);
-        changes.file_tag = { before: existing.file_tag ?? null, after: nextTag };
+        changes.file_tag = { from: existing.file_tag ?? null, to: nextTag };
       }
     }
 
@@ -456,7 +456,7 @@ router.patch('/:id', async (req, res) => {
       if ((existing.remarks ?? null) !== nextRemarks) {
         updates.push('remarks = ?');
         params.push(nextRemarks);
-        changes.remarks = { before: existing.remarks ?? null, after: nextRemarks };
+        changes.remarks = { from: existing.remarks ?? null, to: nextRemarks };
       }
     }
 

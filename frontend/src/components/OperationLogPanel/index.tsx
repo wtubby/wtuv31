@@ -3,6 +3,12 @@ import { Button, Card, Modal, Table, Typography } from 'antd';
 import type { FC } from 'react';
 import { useMemo, useState } from 'react';
 import { enumText, LOG_ACTION } from '@/constants/enums';
+import {
+  formatPermissionText,
+  logFieldLabel,
+  logFieldValueText,
+  logModuleLabel,
+} from '@/constants/logFields';
 
 export interface OperationLogRow {
   id: number;
@@ -25,16 +31,37 @@ interface ParsedLogChanges {
   rows: LogChangeRow[];
 }
 
-function stringifyValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '-';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+function isDiffEntry(
+  value: unknown,
+): value is { from?: unknown; to?: unknown } {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    (Object.hasOwn(value as object, 'from') ||
+      Object.hasOwn(value as object, 'to'))
+  );
 }
 
-/** 解析 op_logs.changes：更新是 {字段:{before,after}}，新建/删除是字段快照 */
+function isNestedPermissionEntry(key: string, value: unknown): boolean {
+  if (
+    key !== 'permissions' ||
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value)
+  ) {
+    return false;
+  }
+  return Object.values(value as Record<string, unknown>).some((item) =>
+    isDiffEntry(item),
+  );
+}
+
+/** 解析 op_logs.changes：更新是 {字段:{from,to}}，新建/删除是扁平字段快照 */
 function parseLogChanges(
   changes: unknown,
   fieldLabels: Record<string, string>,
+  moduleKey?: string,
 ): ParsedLogChanges | null {
   let data: unknown = changes;
   if (typeof changes === 'string') {
@@ -47,32 +74,43 @@ function parseLogChanges(
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const entries = Object.entries(data as Record<string, unknown>);
   if (entries.length === 0) return null;
+  const module = moduleKey ?? '';
   const isDiff = entries.some(
-    ([, value]) =>
-      Boolean(value) &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      (Object.hasOwn(value as object, 'before') ||
-        Object.hasOwn(value as object, 'after')),
+    ([key, value]) => isDiffEntry(value) || isNestedPermissionEntry(key, value),
   );
-  const rows: LogChangeRow[] = entries.map(([key, value]) => {
-    const field = fieldLabels[key] ?? key;
-    if (isDiff && value && typeof value === 'object' && !Array.isArray(value)) {
-      const diff = value as { before?: unknown; after?: unknown };
-      return {
+  const rows: LogChangeRow[] = [];
+  for (const [key, value] of entries) {
+    const field = fieldLabels[key] ?? logFieldLabel(module, key);
+    if (isNestedPermissionEntry(key, value)) {
+      for (const [modKey, item] of Object.entries(
+        value as Record<string, unknown>,
+      )) {
+        if (!isDiffEntry(item)) continue;
+        rows.push({
+          key: `${key}.${modKey}`,
+          field: `${field}·${logModuleLabel(modKey)}`,
+          before: formatPermissionText(item.from),
+          after: formatPermissionText(item.to),
+        });
+      }
+      continue;
+    }
+    if (isDiffEntry(value)) {
+      rows.push({
         key,
         field,
-        before: stringifyValue(diff.before),
-        after: stringifyValue(diff.after),
-      };
+        before: logFieldValueText(module, key, value.from),
+        after: logFieldValueText(module, key, value.to),
+      });
+      continue;
     }
-    return {
+    rows.push({
       key,
       field,
       before: '-',
-      after: stringifyValue(value),
-    };
-  });
+      after: logFieldValueText(module, key, value),
+    });
+  }
   return { isDiff, rows };
 }
 
@@ -91,13 +129,14 @@ function formatChanges(changes: unknown): string {
 }
 
 /** 操作日志变更内容：更新按字段对比展示，新建/删除按快照展示 */
-const LogChangeDetail: FC<{
+export const LogChangeDetail: FC<{
   changes: unknown;
   fieldLabels: Record<string, string>;
-}> = ({ changes, fieldLabels }) => {
+  moduleKey?: string;
+}> = ({ changes, fieldLabels, moduleKey }) => {
   const parsed = useMemo(
-    () => parseLogChanges(changes, fieldLabels),
-    [changes, fieldLabels],
+    () => parseLogChanges(changes, fieldLabels, moduleKey),
+    [changes, fieldLabels, moduleKey],
   );
   if (!parsed) {
     return (
@@ -133,6 +172,8 @@ export interface OperationLogPanelProps {
   loading?: boolean;
   /** 字段英文名 → 中文名，用于变更内容展示 */
   fieldLabels?: Record<string, string>;
+  /** 模块标识：用于复用 logFields 字典做字段与枚举翻译 */
+  moduleKey?: string;
 }
 
 /** 操作记录面板：日志表格 + 变更内容弹窗 */
@@ -140,6 +181,7 @@ const OperationLogPanel: FC<OperationLogPanelProps> = ({
   logs,
   loading = false,
   fieldLabels = {},
+  moduleKey,
 }) => {
   const [detail, setDetail] = useState<OperationLogRow | null>(null);
   const columns: TableProps<OperationLogRow>['columns'] = [
@@ -199,7 +241,11 @@ const OperationLogPanel: FC<OperationLogPanelProps> = ({
         mask={{ closable: false }}
       >
         {detail ? (
-          <LogChangeDetail changes={detail.changes} fieldLabels={fieldLabels} />
+          <LogChangeDetail
+            changes={detail.changes}
+            fieldLabels={fieldLabels}
+            moduleKey={moduleKey}
+          />
         ) : null}
       </Modal>
     </>

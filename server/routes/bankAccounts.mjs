@@ -105,9 +105,7 @@ function accountLabel(row) {
   return `${row.acct_name} ${row.acct_no}`.slice(0, 200);
 }
 
-function logModuleOf(row) {
-  return row.org_id ? 'org' : 'company';
-}
+const BANK_ACCOUNT_LOG_MODULE = 'bank_account';
 
 /** 账号列表 GET /api/bank-accounts?owner_type=org&owner_id=15 */
 router.get('/', async (req, res) => {
@@ -247,7 +245,7 @@ router.post('/', async (req, res) => {
     const created = createdRows[0];
     await writeOpLog(conn, {
       orgId: owner.orgId ?? null,
-      module: logModuleOf(created),
+      module: BANK_ACCOUNT_LOG_MODULE,
       recordId: created.id,
       recordLabel: accountLabel(created),
       action: 'create',
@@ -341,8 +339,8 @@ router.put('/:id', async (req, res) => {
         updates.push(`\`${field.name}\` = ?`);
         params.push(result.value);
         changes[field.name] = {
-          before: existing[field.name] ?? null,
-          after: result.value,
+          from: existing[field.name] ?? null,
+          to: result.value,
         };
       }
     }
@@ -357,7 +355,7 @@ router.put('/:id', async (req, res) => {
       if (nextStatus !== existing.status) {
         updates.push('`status` = ?');
         params.push(nextStatus);
-        changes.status = { before: existing.status, after: nextStatus };
+        changes.status = { from: existing.status, to: nextStatus };
       }
     }
 
@@ -387,7 +385,7 @@ router.put('/:id', async (req, res) => {
         nextDefault = 1;
         updates.push('`is_default` = ?');
         params.push(1);
-        changes.is_default = { before: 0, after: 1 };
+        changes.is_default = { from: 0, to: 1 };
       }
     }
 
@@ -425,7 +423,7 @@ router.put('/:id', async (req, res) => {
     const updated = updatedRows[0];
     await writeOpLog(conn, {
       orgId: updated.org_id ?? null,
-      module: logModuleOf(updated),
+      module: BANK_ACCOUNT_LOG_MODULE,
       recordId: id,
       recordLabel: accountLabel(updated),
       action: 'update',
@@ -512,7 +510,7 @@ router.delete('/:id', async (req, res) => {
 
     await writeOpLog(conn, {
       orgId: existing.org_id ?? null,
-      module: logModuleOf(existing),
+      module: BANK_ACCOUNT_LOG_MODULE,
       recordId: existing.id,
       recordLabel: accountLabel(existing),
       action: 'delete',

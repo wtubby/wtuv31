@@ -15,7 +15,7 @@ export interface PaymentDetailDrawerProps {
   onSelectRecord?: (record: PaymentDetailRecord) => void;
 }
 
-/** 付款详情抽屉：金额卡片 + 分包合同信息 / 付款记录 / 操作记录 */
+/** 付款详情抽屉：金额卡片 + 分包/总包合同信息 / 付款记录 / 操作记录 */
 const PaymentDetailDrawer: FC<PaymentDetailDrawerProps> = (props) => (
   <CashRecordDetailDrawer variant="payment" {...props} />
 );

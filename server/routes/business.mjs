@@ -1,4 +1,13 @@
 import { createCrudRouter } from '../utils/crud.mjs';
+import {
+  mainBondsScopeSql,
+  mainInvoicedAmtSql,
+  mainReceivedAmtSql,
+  mainStatusSql,
+  subInvoicedAmtSql,
+  subPaidAmtSql,
+  subStatusSql,
+} from '../utils/contractSql.mjs';
 
 /** 通用外键引用定义 */
 const ORG_REF = {
@@ -31,38 +40,96 @@ const FILE_TAG_REF = {
 
 const CONTRACT_STATUS = ['unsigned', 'in_progress', 'completed', 'finalized'];
 
-/** 总包合同收款 / 销项开票合计（列表进度列与自动状态共用） */
-const MAIN_RECEIVED_AMT_SQL =
-  '(SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = t.id)';
-const MAIN_INVOICED_AMT_SQL =
-  '(SELECT COALESCE(SUM(io.inv_amt), 0) FROM invoice_out io WHERE io.main_contract_id = t.id)';
+/** 总包合同收款 / 销项开票合计（列表进度列与自动状态共用，口径统一定义在 contractSql.mjs） */
+const MAIN_RECEIVED_AMT_SQL = mainReceivedAmtSql('t');
+const MAIN_INVOICED_AMT_SQL = mainInvoicedAmtSql('t');
 /** 总包合同状态自动计算：未签约 → 已完结（收款=发票=结算金额） → 已竣工 → 执行中 */
-const MAIN_STATUS_SQL = `CASE
-  WHEN t.sign_date IS NULL THEN 'unsigned'
-  WHEN t.settle_amt > 0
-    AND ${MAIN_RECEIVED_AMT_SQL} = t.settle_amt
-    AND ${MAIN_INVOICED_AMT_SQL} = t.settle_amt THEN 'finalized'
-  WHEN t.finish_date IS NOT NULL THEN 'completed'
-  ELSE 'in_progress'
-END`;
+const MAIN_STATUS_SQL = mainStatusSql('t');
 
 /** 分包合同付款 / 进项开票合计（列表进度列与自动状态共用） */
-const SUB_PAID_AMT_SQL =
-  '(SELECT COALESCE(SUM(p.pay_amt), 0) FROM payments p WHERE p.sub_contract_id = t.id)';
-const SUB_INVOICED_AMT_SQL =
-  '(SELECT COALESCE(SUM(ii.inv_amt), 0) FROM invoice_in ii WHERE ii.sub_contract_id = t.id)';
+const SUB_PAID_AMT_SQL = subPaidAmtSql('t');
+const SUB_INVOICED_AMT_SQL = subInvoicedAmtSql('t');
 /**
  * 分包合同状态自动计算：未签约 → 已完结（付款=发票=结算金额） → 已竣工（以关联总包合同竣工日期为准）
  * → 执行中
  */
-const SUB_STATUS_SQL = `CASE
-  WHEN t.sign_date IS NULL THEN 'unsigned'
-  WHEN t.settle_amt > 0
-    AND ${SUB_PAID_AMT_SQL} = t.settle_amt
-    AND ${SUB_INVOICED_AMT_SQL} = t.settle_amt THEN 'finalized'
-  WHEN mc.finish_date IS NOT NULL THEN 'completed'
-  ELSE 'in_progress'
-END`;
+const SUB_STATUS_SQL = subStatusSql('t', 'mc');
+
+/** 日期字符串比较：YYYY-MM-DD 定长，字典序即时间序 */
+function isDateBefore(value, base) {
+  return String(value).slice(0, 10) < String(base).slice(0, 10);
+}
+
+/**
+ * 收款写入校验（新增与编辑共用）：
+ * - 收款金额必须大于 0
+ * - 已到账时实际到账日期必填，且不得早于请款日期
+ */
+function validateReceipt({ values }) {
+  if (!(Number(values.rec_amt) > 0)) {
+    return { error: '收款金额必须大于 0' };
+  }
+  if (values.status === 'received') {
+    if (!values.rec_date) {
+      return { error: '已到账的收款必须填写实际到账日期' };
+    }
+    if (values.apply_date && isDateBefore(values.rec_date, values.apply_date)) {
+      return { error: '实际到账日期不能早于请款日期' };
+    }
+  }
+  return null;
+}
+
+/**
+ * 付款写入校验（新增与编辑共用）：
+ * - 付款金额必须大于 0
+ * - 已付款时实际付款日期必填；有申请日期时不得早于申请日期
+ */
+function validatePayment({ values }) {
+  if (!(Number(values.pay_amt) > 0)) {
+    return { error: '付款金额必须大于 0' };
+  }
+  if (values.status === 'paid') {
+    if (!values.pay_date) {
+      return { error: '已付款的记录必须填写实际付款日期' };
+    }
+    if (values.apply_date && isDateBefore(values.pay_date, values.apply_date)) {
+      return { error: '实际付款日期不能早于申请日期' };
+    }
+  }
+  return null;
+}
+
+/** 金额格式化为千分位 + 两位小数（用于操作日志 record_label） */
+function formatMoneyText(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0.00';
+  const [intPart, decPart] = Math.abs(num).toFixed(2).split('.');
+  const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${num < 0 ? '-' : ''}${withCommas}.${decPart}`;
+}
+
+/** 收款日志记录标识：收款 ¥1,850,000.00（付款方 · 请款日期） */
+function receiptLogLabel(row) {
+  const payer = String(row.payer_name ?? '').trim();
+  const applyDate = String(row.apply_date ?? '').slice(0, 10);
+  return `收款 ¥${formatMoneyText(row.rec_amt)}（${payer} · ${applyDate}）`;
+}
+
+/** 付款日志记录标识：付款 ¥640,000.00（收款方 · 申请日期，缺省用付款日期兜底） */
+function paymentLogLabel(row) {
+  const payee = String(row.payee_name ?? '').trim();
+  const date = String(row.apply_date || row.pay_date || '').slice(0, 10);
+  return `付款 ¥${formatMoneyText(row.pay_amt)}（${payee} · ${date}）`;
+}
+
+/** 发票写入校验：允许负数（红字发票），但不允许 0 元 */
+function validateInvoiceAmount({ values }) {
+  if (Number(values.inv_amt) === 0) {
+    return { error: '发票金额不能为 0' };
+  }
+  return null;
+}
 
 /** 各业务模块 CRUD 配置（moduleKey 与侧边导航、op_logs.module 一致） */
 const CONFIGS = [
@@ -242,6 +309,7 @@ const CONFIGS = [
     title: '收款',
     table: 'receipts',
     labelField: 'payer_name',
+    labelFn: receiptLogLabel,
     orgField: 'org_id',
     keywordColumns: ['t.payer_name', 't.payee_name', 'mc.contract_name'],
     orderBy: 't.id DESC',
@@ -263,6 +331,8 @@ const CONFIGS = [
         derive: (values) => (values.rec_date ? 'received' : 'applied'),
       },
     ],
+    // 金额与日期一致性校验（新增/编辑共用）
+    beforeWrite: validateReceipt,
     fields: [
       {
         name: 'org_id',
@@ -339,6 +409,7 @@ const CONFIGS = [
     title: '付款',
     table: 'payments',
     labelField: 'payee_name',
+    labelFn: paymentLogLabel,
     orgField: 'org_id',
     keywordColumns: ['t.payer_name', 't.payee_name', 'sc.contract_name'],
     orderBy: 't.id DESC',
@@ -360,6 +431,8 @@ const CONFIGS = [
         derive: (values) => (values.pay_date ? 'paid' : 'applied'),
       },
     ],
+    // 金额与日期一致性校验（新增/编辑共用）
+    beforeWrite: validatePayment,
     fields: [
       {
         name: 'org_id',
@@ -440,6 +513,8 @@ const CONFIGS = [
     keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
     orderBy: 't.inv_date DESC, t.id DESC',
     uniqueRules: [{ key: 'uk_inv_in_no', message: '发票号码+发票代码已存在' }],
+    // 允许红冲负数，禁止 0 元发票
+    beforeWrite: validateInvoiceAmount,
     joins: [
       {
         sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
@@ -490,7 +565,7 @@ const CONFIGS = [
         label: '发票金额',
         type: 'decimal',
         required: true,
-        min: 0,
+        // 允许负数（红字发票）；0 元由 beforeWrite 拦截
       },
       {
         name: 'buyer_name',
@@ -522,6 +597,8 @@ const CONFIGS = [
     keywordColumns: ['t.inv_no', 't.seller_name', 't.buyer_name'],
     orderBy: 't.inv_date DESC, t.id DESC',
     uniqueRules: [{ key: 'uk_inv_out_no', message: '发票号码+发票代码已存在' }],
+    // 允许红冲负数，禁止 0 元发票
+    beforeWrite: validateInvoiceAmount,
     joins: [
       {
         sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
@@ -573,7 +650,7 @@ const CONFIGS = [
         label: '发票金额',
         type: 'decimal',
         required: true,
-        min: 0,
+        // 允许负数（红字发票）；0 元由 beforeWrite 拦截
       },
       {
         name: 'buyer_name',
@@ -610,7 +687,15 @@ const CONFIGS = [
     ],
     orderBy: 't.id DESC',
     // 方向筛选：上游=挂总包合同，下游=挂分包合同
+    // main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
     extraWhere: (req) => {
+      const treeId = Number(req.query.main_contract_tree_id);
+      if (Number.isInteger(treeId) && treeId > 0) {
+        return {
+          clauses: [mainBondsScopeSql('t', '?')],
+          params: [treeId, treeId],
+        };
+      }
       const direction = req.query.direction;
       if (direction === 'upstream') {
         return { clauses: ['t.main_contract_id IS NOT NULL'] };
@@ -629,11 +714,25 @@ const CONFIGS = [
       },
       {
         sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
-        columns: { main_contract_name: 'mc.contract_name' },
+        columns: {
+          main_contract_name: 'mc.contract_name',
+          main_client_name: 'mc.client_name',
+        },
+      },
+      {
+        sql: 'LEFT JOIN company mcc ON mcc.id = mc.client_id',
+        columns: { main_company_name: 'mcc.name' },
       },
       {
         sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
-        columns: { sub_contract_name: 'sc.contract_name' },
+        columns: {
+          sub_contract_name: 'sc.contract_name',
+          sub_vendor_name: 'sc.vendor_name',
+        },
+      },
+      {
+        sql: 'LEFT JOIN company scc ON scc.id = sc.vendor_id',
+        columns: { sub_company_name: 'scc.name' },
       },
     ],
     fields: [

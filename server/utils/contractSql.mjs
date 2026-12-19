@@ -1,0 +1,114 @@
+/**
+ * 合同口径共享 SQL 常量（列表、收款/付款详情、合同 summary 的唯一来源）。
+ * 修改任一合计口径只需改本文件，避免多处拷贝造成数字分叉。
+ */
+
+/** 生成 IN 占位符：sqlIn(['a', 'b']) → '?, ?' */
+export function sqlIn(list) {
+  return list.map(() => '?').join(', ');
+}
+
+/** 生成 IN 字面量：仅用于代码内常量，不接收用户输入 */
+function sqlLiteralIn(list) {
+  return list
+    .map((item) => `'${String(item).replace(/'/g, "''")}'`)
+    .join(', ');
+}
+
+/** 总包收款实际到账合计（仅 status = 'received'） */
+export function mainReceivedAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = ${alias}.id AND r.status = 'received')`;
+}
+
+/** 总包销项开票净额合计（含红字负数） */
+export function mainInvoicedAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(io.inv_amt), 0) FROM invoice_out io WHERE io.main_contract_id = ${alias}.id)`;
+}
+
+/** 分包实际付款合计（仅 status = 'paid'） */
+export function subPaidAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(p.pay_amt), 0) FROM payments p WHERE p.sub_contract_id = ${alias}.id AND p.status = 'paid')`;
+}
+
+/** 分包进项开票净额合计（含红字负数） */
+export function subInvoicedAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(ii.inv_amt), 0) FROM invoice_in ii WHERE ii.sub_contract_id = ${alias}.id)`;
+}
+
+/** 总包合同状态（严禁直接读物理 status 列，该列已过期） */
+export function mainStatusSql(alias = 't') {
+  return `CASE
+  WHEN ${alias}.sign_date IS NULL THEN 'unsigned'
+  WHEN ${alias}.settle_amt > 0
+    AND ${mainReceivedAmtSql(alias)} = ${alias}.settle_amt
+    AND ${mainInvoicedAmtSql(alias)} = ${alias}.settle_amt THEN 'finalized'
+  WHEN ${alias}.finish_date IS NOT NULL THEN 'completed'
+  ELSE 'in_progress'
+END`;
+}
+
+/** 分包合同状态（已竣工以关联总包合同竣工日期为准，需 JOIN main_contracts mainAlias） */
+export function subStatusSql(alias = 't', mainAlias = 'mc') {
+  return `CASE
+  WHEN ${alias}.sign_date IS NULL THEN 'unsigned'
+  WHEN ${alias}.settle_amt > 0
+    AND ${subPaidAmtSql(alias)} = ${alias}.settle_amt
+    AND ${subInvoicedAmtSql(alias)} = ${alias}.settle_amt THEN 'finalized'
+  WHEN ${mainAlias}.finish_date IS NOT NULL THEN 'completed'
+  ELSE 'in_progress'
+END`;
+}
+
+/** 是否已结算：有结算日期且结算金额大于 0 */
+export function isSettledSql(alias = 't') {
+  return `CASE WHEN ${alias}.settle_date IS NOT NULL AND ${alias}.settle_amt > 0 THEN 1 ELSE 0 END`;
+}
+
+/** 核算基准金额：已结算取结算金额，否则取合同金额 */
+export function baseAmtSql(alias = 't') {
+  return `CASE WHEN ${alias}.settle_date IS NOT NULL AND ${alias}.settle_amt > 0 THEN ${alias}.settle_amt ELSE ${alias}.contract_amt END`;
+}
+
+/** 总包下所有分包合同核算基准之和 */
+export function mainSubContractAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(CASE WHEN sc.settle_date IS NOT NULL AND sc.settle_amt > 0 THEN sc.settle_amt ELSE sc.contract_amt END), 0) FROM sub_contracts sc WHERE sc.main_contract_id = ${alias}.id)`;
+}
+
+/** 总包下所有分包已付款合计（仅 status = 'paid'） */
+export function mainSubPaidAmtSql(alias = 't') {
+  return `(SELECT COALESCE(SUM(p.pay_amt), 0) FROM payments p WHERE p.status = 'paid' AND p.sub_contract_id IN (SELECT sc.id FROM sub_contracts sc WHERE sc.main_contract_id = ${alias}.id))`;
+}
+
+/** 总包担保范围：总包直接担保 + 名下分包担保 */
+export function mainBondsScopeSql(bondAlias = 'b', contractIdExpr = 't.id') {
+  return `(${bondAlias}.main_contract_id = ${contractIdExpr} OR ${bondAlias}.sub_contract_id IN (SELECT sc.id FROM sub_contracts sc WHERE sc.main_contract_id = ${contractIdExpr}))`;
+}
+
+/** 45 天临期（含已过 end_date 但状态仍为 in_force） */
+export function bondNearDueSql(bondAlias = 'b') {
+  return `${bondAlias}.status = 'in_force' AND ${bondAlias}.end_date IS NOT NULL AND ${bondAlias}.end_date <= DATE_ADD(CURDATE(), INTERVAL 45 DAY)`;
+}
+
+/**
+ * 归档资料模块白名单：与前端 ARCHIVE_FILE_MODULE_KEYS 保持同步。
+ * 业务单据附件模块（invoice_out / receipt / bond 等）不计入「合同资料」。
+ */
+export const MAIN_ARCHIVE_FILE_MODULES = [
+  'main_contract',
+  'guarantee',
+  'settlement',
+  'other',
+];
+export const SUB_ARCHIVE_FILE_MODULES = ['sub_contract'];
+export const MAIN_ARCHIVE_FILE_MODULE_SQL = sqlLiteralIn(
+  MAIN_ARCHIVE_FILE_MODULES,
+);
+export const SUB_ARCHIVE_FILE_MODULE_SQL = sqlLiteralIn(
+  SUB_ARCHIVE_FILE_MODULES,
+);
+
+/** 操作日志 module 兼容历史旧值（早期写入的是 main-contract / sub-contract） */
+export const MAIN_LOG_MODULES = ['main', 'main-contract'];
+export const SUB_LOG_MODULES = ['sub', 'sub-contract'];
+export const MAIN_LOG_MODULE_SQL = sqlLiteralIn(MAIN_LOG_MODULES);
+export const SUB_LOG_MODULE_SQL = sqlLiteralIn(SUB_LOG_MODULES);

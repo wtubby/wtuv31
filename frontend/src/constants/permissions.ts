@@ -47,3 +47,17 @@ export function resolveModuleAccess(
     (item) => item.moduleKey === moduleKey && (item.canView || item.canEdit),
   );
 }
+
+/** 判断当前用户是否能编辑指定业务模块（按 can_edit 控制写操作按钮可见性） */
+export function resolveModuleEdit(
+  ctx: ModuleAccessContext,
+  moduleKey: string,
+): boolean {
+  if (!ctx.role) return false;
+  if (ctx.role === 'admin') return true;
+  if (ADMIN_ONLY_MODULE_SET.has(moduleKey)) return false;
+  if (!ctx.permissions) return false;
+  return ctx.permissions.some(
+    (item) => item.moduleKey === moduleKey && item.canEdit,
+  );
+}

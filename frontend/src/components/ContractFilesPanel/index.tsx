@@ -36,6 +36,8 @@ export interface ContractFilesPanelProps {
   recordId?: number | null;
   hostScope: HostScope;
   canEdit: boolean;
+  /** 上传、编辑或删除成功后回调（供外层刷新合同摘要计数） */
+  onChanged?: () => void;
 }
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
@@ -64,6 +66,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   recordId,
   hostScope,
   canEdit,
+  onChanged,
 }) => {
   const { message } = App.useApp();
   const [meta, setMeta] = useState<FilesMeta | null>(null);
@@ -204,6 +207,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
       options.onSuccess?.(res as unknown as Record<string, unknown>);
       message.success(`「${file.name}」上传成功`);
       await loadList();
+      onChanged?.();
     } catch (error) {
       const err = error instanceof Error ? error : new Error('上传失败');
       options.onError?.(err);
@@ -278,6 +282,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
       message.success('已保存');
       setEditOpen(false);
       await loadList();
+      onChanged?.();
     } catch {
       // 错误提示由 request errorHandler 统一处理
     } finally {
@@ -290,6 +295,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
       await deleteFile(record.id, record.version);
       message.success('已删除');
       await loadList();
+      onChanged?.();
     } catch {
       // 错误提示由 request errorHandler 统一处理
     }

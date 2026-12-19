@@ -188,7 +188,7 @@ export function taxRateColor(value: unknown): string {
   return TAX_RATE_COLOR[String(Number(value))] ?? 'default';
 }
 
-/** 操作日志模块 */
+/** 操作日志模块（与 op_logs.module 一一对应） */
 export const LOG_MODULE: EnumDict = {
   main: { label: '总包合同', color: 'default' },
   sub: { label: '分包合同', color: 'default' },
@@ -202,7 +202,7 @@ export const LOG_MODULE: EnumDict = {
   user: { label: '用户管理', color: 'default' },
   system: { label: '系统管理', color: 'default' },
   file: { label: '文件管理', color: 'default' },
-  log: { label: '日志设置', color: 'default' },
+  bank_account: { label: '银行账户', color: 'default' },
 };
 export const LOG_MODULE_OPTIONS = toOptions(LOG_MODULE);
 export const LOG_MODULE_VALUE_ENUM = toValueEnum(LOG_MODULE);

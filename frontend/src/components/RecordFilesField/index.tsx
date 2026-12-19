@@ -49,6 +49,17 @@ const PREVIEW_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp']);
 const PREVIEW_PDF_EXTENSIONS = new Set(['pdf']);
 const OCR_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'bmp', 'pdf', 'ofd']);
 
+/** OCR 双方字段中文名：识别覆盖已有值（合同带出 / 手工填写）不一致时提示 */
+const OCR_PARTY_LABELS: Record<string, string> = {
+  buyer_name: '购买方名称',
+  seller_name: '销售方名称',
+};
+
+function toText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return String(value).trim();
+}
+
 function extOfName(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
@@ -101,6 +112,8 @@ export interface RecordFilesFieldProps {
   enableOcr?: boolean;
   /** 表单场景下暂存文件，保存记录后再统一补传 */
   deferUpload?: boolean;
+  /** OCR 回填成功后回调，参数为实际写入的字段名（供表单联动区分 OCR 来源） */
+  onOcrApplied?: (fields: string[]) => void;
 }
 
 /**
@@ -117,10 +130,11 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       form,
       enableOcr = false,
       deferUpload = false,
+      onOcrApplied,
     }: RecordFilesFieldProps,
     ref: ForwardedRef<RecordFilesFieldApi>,
   ) => {
-    const { message } = App.useApp();
+    const { message, notification } = App.useApp();
     const [meta, setMeta] = useState<{
       maxSizeMb: number;
       allowedExt: string[];
@@ -344,9 +358,36 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
         if (data.buyer_name) values.buyer_name = data.buyer_name;
         if (data.seller_name) values.seller_name = data.seller_name;
         if (data.remarks) values.remarks = data.remarks;
+        // 先选合同 / 已有填写内容时，识别会覆盖原值；双方不一致时逐项提示（仍以识别结果为准）
+        const current = (form?.getFieldsValue() ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const conflicts: string[] = [];
+        for (const [name, label] of Object.entries(OCR_PARTY_LABELS)) {
+          if (!Object.hasOwn(values, name)) continue;
+          const prevText = toText(current[name]);
+          const nextText = toText(values[name]);
+          if (!prevText || !nextText || prevText === nextText) continue;
+          conflicts.push(`${label}：原「${prevText}」→ 识别「${nextText}」`);
+        }
         form?.setFieldsValue(values);
+        onOcrApplied?.(Object.keys(values));
         options.onSuccess?.({});
-        message.success('识别完成，已自动填写发票信息');
+        if (conflicts.length) {
+          notification.warning({
+            title: '识别结果与已填写内容不一致，已按识别结果更新',
+            description: (
+              <div>
+                {conflicts.map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </div>
+            ),
+          });
+        } else {
+          message.success('识别完成，已自动填写发票信息');
+        }
       } catch (error) {
         const err = error instanceof Error ? error : new Error('发票识别失败');
         options.onError?.(err);

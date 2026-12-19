@@ -114,7 +114,8 @@ router.put('/password', async (req, res) => {
       recordLabel: user.username,
       action: 'update',
       operator: req.currentUser,
-      changes: { password: { changed: true } },
+      // 修改密码：仅保留脱敏审计，不落明文与 hash
+      changes: { password: { from: '***', to: '已修改' } },
     });
     await conn.commit();
     res.send({ success: true, data: {} });
@@ -211,7 +212,7 @@ router.post('/avatar', async (req, res) => {
         action: 'update',
         operator: req.currentUser,
         changes: {
-          avatar: { before: existing.avatar ?? null, after: relPath },
+          avatar: { from: existing.avatar ?? null, to: relPath },
         },
       });
       await conn.commit();

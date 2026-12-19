@@ -8,7 +8,12 @@ import {
   resolveAttachmentHost,
 } from './attachmentHost.mjs';
 import { loadUploadSettings } from './fileSettings.mjs';
-import { writeOpLog } from './opLog.mjs';
+import {
+  buildChanges,
+  buildSnapshot,
+  OP_LOG_IGNORE_FIELDS,
+  writeOpLog,
+} from './opLog.mjs';
 import {
   forbidden,
   isOrgInScope,
@@ -164,6 +169,12 @@ function isChanged(field, before, after) {
 }
 
 function labelOf(config, row) {
+  if (typeof config.labelFn === 'function') {
+    const value = config.labelFn(row);
+    return value === null || value === undefined || value === ''
+      ? String(row.id)
+      : String(value).slice(0, 200);
+  }
   if (!config.labelField) return String(row.id);
   const value = row[config.labelField];
   return value === null || value === undefined
@@ -174,9 +185,11 @@ function labelOf(config, row) {
 function snapshotOf(config, row) {
   const out = { id: row.id };
   for (const field of config.fields) {
+    if (OP_LOG_IGNORE_FIELDS.includes(field.name)) continue;
     out[field.name] = row[field.name] ?? null;
   }
   for (const autoFill of config.autoFill ?? []) {
+    if (OP_LOG_IGNORE_FIELDS.includes(autoFill.target)) continue;
     out[autoFill.target] = row[autoFill.target] ?? null;
   }
   return out;
@@ -237,9 +250,8 @@ async function cleanupRecordAttachments(conn, moduleKey, recordId, operator) {
       action: 'delete',
       operator,
       changes: {
-        ...row,
+        ...buildSnapshot(row),
         size: Number(row.size),
-        version: Number(row.version),
       },
     });
   }
@@ -359,6 +371,17 @@ async function fetchRowById(conn, config, id) {
   return applyComputedFields(config, rows[0] ?? null);
 }
 
+/**
+ * 模块自定义写入前校验（opt-in，仅声明 beforeWrite 的模块触发）：
+ * - create 与 update 共用同一份规则，避免新增路径漏校验
+ * - ctx.values 为写入后的完整记录（update 时为 existing 与本次变更合并结果）
+ * - 返回 { error, errorCode } 表示业务校验失败；返回空表示通过
+ */
+async function runBeforeWrite(config, ctx) {
+  if (typeof config.beforeWrite !== 'function') return null;
+  return (await config.beforeWrite(ctx)) ?? null;
+}
+
 function parseId(value) {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
@@ -387,6 +410,9 @@ export function createCrudRouter(config) {
   const { selectSql, fromSql } = buildQueryParts(config);
   const computedExprMap = new Map(
     (config.computedFields ?? []).map((item) => [item.name, item.expr]),
+  );
+  const fieldTypeMap = Object.fromEntries(
+    (config.fields ?? []).map((field) => [field.name, field.type]),
   );
 
   /** 列表 GET / */
@@ -553,6 +579,20 @@ export function createCrudRouter(config) {
       if (orgField && !isOrgInScope(req.currentUser, values[orgField])) {
         await conn.rollback();
         forbidden(res, '无权操作该组织的数据');
+        return;
+      }
+
+      // 模块自定义校验：与更新共用同一份规则
+      const createHookError = await runBeforeWrite(config, {
+        mode: 'create',
+        values,
+        existing: null,
+        conn,
+        req,
+      });
+      if (createHookError) {
+        await conn.rollback();
+        fail(res, createHookError.error, createHookError.errorCode);
         return;
       }
 
@@ -766,6 +806,20 @@ export function createCrudRouter(config) {
         }
       }
 
+      // 模块自定义校验：values 为合并后的完整记录（含计算字段派生结果）
+      const updateHookError = await runBeforeWrite(config, {
+        mode: 'update',
+        values: { ...existing, ...merged },
+        existing,
+        conn,
+        req,
+      });
+      if (updateHookError) {
+        await conn.rollback();
+        fail(res, updateHookError.error, updateHookError.errorCode);
+        return;
+      }
+
       if (updates.length === 0) {
         const current = await fetchRowById(conn, config, id);
         await conn.rollback();
@@ -796,15 +850,29 @@ export function createCrudRouter(config) {
           throw error;
         }
       }
-      await writeOpLog(conn, {
-        orgId: config.orgField ? (updated[config.orgField] ?? null) : null,
-        module: config.moduleKey,
-        recordId: id,
-        recordLabel: labelOf(config, updated),
-        action: 'update',
-        operator: req.currentUser,
-        changes,
-      });
+      const beforeValues = {};
+      const afterValues = {};
+      for (const [field, diff] of Object.entries(changes)) {
+        beforeValues[field] = diff.before;
+        afterValues[field] = diff.after;
+      }
+      const logChanges = buildChanges(
+        beforeValues,
+        afterValues,
+        OP_LOG_IGNORE_FIELDS,
+        fieldTypeMap,
+      );
+      if (Object.keys(logChanges).length > 0) {
+        await writeOpLog(conn, {
+          orgId: config.orgField ? (updated[config.orgField] ?? null) : null,
+          module: config.moduleKey,
+          recordId: id,
+          recordLabel: labelOf(config, updated),
+          action: 'update',
+          operator: req.currentUser,
+          changes: logChanges,
+        });
+      }
       await conn.commit();
       res.send({ success: true, data: updated });
     } catch (error) {

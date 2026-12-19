@@ -41,6 +41,7 @@ import {
   PAYMENT_STATUS,
   RECEIPT_STATUS,
 } from '@/constants/enums';
+import { LOG_FIELDS } from '@/constants/logFields';
 
 export type CashVariant = 'receipt' | 'payment';
 
@@ -54,6 +55,7 @@ export interface CashContractInfo {
   client_name?: string | null;
   org_name?: string | null;
   vendor_name?: string | null;
+  main_contract_id?: number | null;
   total_received?: string | number | null;
   total_paid?: string | number | null;
   [key: string]: unknown;
@@ -82,6 +84,8 @@ export interface CashRecordDetail {
   created_at?: string | null;
   updated_at?: string | null;
   contract?: CashContractInfo | null;
+  /** 付款详情：分包合同所属的总包合同信息 */
+  mainContract?: CashContractInfo | null;
   [key: string]: unknown;
 }
 
@@ -96,7 +100,28 @@ export interface CashRecordDetailDrawerProps {
   onSelectRecord?: (record: CashRecordDetail) => void;
 }
 
-interface CashVariantConfig {
+/** 顶部信息区可展示字段（金额卡片右侧） */
+type TopFieldKey =
+  | 'contract'
+  | 'apply_date'
+  | 'biz_date'
+  | 'payer'
+  | 'payee'
+  | 'account'
+  | 'acct_name'
+  | 'acct_no'
+  | 'acct_bank'
+  | 'remarks';
+
+/** 合同信息卡片展示口径（所属合同与付款详情里的总包合同共用） */
+interface ContractCardConfig {
+  totalKey: 'total_received' | 'total_paid';
+  totalLabel: string;
+  leftPartyLabel: string;
+  rightPartyLabel: string;
+}
+
+interface CashVariantConfig extends ContractCardConfig {
   title: string;
   apiBase: string;
   contractTabLabel: string;
@@ -110,13 +135,9 @@ interface CashVariantConfig {
   bizDateKey: 'rec_date' | 'pay_date';
   statusDict: EnumDict;
   statusLabel: string;
-  totalKey: 'total_received' | 'total_paid';
-  totalLabel: string;
   applyDateLabel: string;
   bizDateLabel: string;
   contractFieldLabel: string;
-  leftPartyLabel: string;
-  rightPartyLabel: string;
   leftPartyOf: (
     contract: CashContractInfo | null,
     record: CashRecordDetail,
@@ -126,46 +147,13 @@ interface CashVariantConfig {
     record: CashRecordDetail,
   ) => string;
   deleteTitle: string;
+  moduleKey: string;
   logFieldLabels: Record<string, string>;
+  /** 金额卡片右侧展示的字段顺序 */
+  topFields: TopFieldKey[];
+  /** 付款详情：在分包合同信息下方追加所属总包合同信息卡片 */
+  mainContractCard?: ContractCardConfig;
 }
-
-const RECEIPT_LOG_FIELD_LABELS: Record<string, string> = {
-  id: 'ID',
-  org_id: '签约主体',
-  org_name: '签约主体',
-  main_contract_id: '关联总包合同',
-  main_contract_name: '关联总包合同',
-  apply_date: '请款日期',
-  rec_date: '实际到账日期',
-  rec_amt: '收款金额',
-  payer_name: '付款方名称',
-  payee_name: '收款方名称',
-  status: '收款状态',
-  acct_name: '收款账户名',
-  acct_no: '收款账号',
-  acct_bank: '开户银行',
-  remarks: '备注',
-  version: '版本',
-};
-
-const PAYMENT_LOG_FIELD_LABELS: Record<string, string> = {
-  id: 'ID',
-  org_id: '签约主体',
-  org_name: '签约主体',
-  sub_contract_id: '关联分包合同',
-  sub_contract_name: '关联分包合同',
-  pay_date: '实际付款日期',
-  pay_amt: '付款金额',
-  apply_date: '付款申请日期',
-  status: '付款状态',
-  payer_name: '付款方名称',
-  payee_name: '收款方名称',
-  acct_name: '收款账户名',
-  acct_no: '收款账号',
-  acct_bank: '开户银行',
-  remarks: '备注',
-  version: '版本',
-};
 
 const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
   receipt: {
@@ -194,12 +182,15 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     rightPartyOf: (contract, record) =>
       contract?.org_name || record.payee_name || '',
     deleteTitle: '确定删除该收款记录吗？',
-    logFieldLabels: RECEIPT_LOG_FIELD_LABELS,
+    moduleKey: 'receive',
+    logFieldLabels: LOG_FIELDS.receive.fields,
+    // 收款详情：金额块右侧只展示收款账户三项与备注
+    topFields: ['acct_name', 'acct_no', 'acct_bank', 'remarks'],
   },
   payment: {
     title: '付款详情',
     apiBase: '/api/pay',
-    contractTabLabel: '分包合同信息',
+    contractTabLabel: '合同信息',
     contractTabIcon: <SwapOutlined />,
     recordsTabLabel: '付款记录',
     recordsEmpty: '该分包合同暂无其它付款记录',
@@ -222,7 +213,15 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     rightPartyOf: (contract, record) =>
       contract?.vendor_name || record.payee_name || '',
     deleteTitle: '确定删除该付款记录吗？',
-    logFieldLabels: PAYMENT_LOG_FIELD_LABELS,
+    moduleKey: 'pay',
+    logFieldLabels: LOG_FIELDS.pay.fields,
+    topFields: ['acct_name', 'acct_no', 'acct_bank', 'remarks'],
+    mainContractCard: {
+      totalKey: 'total_received',
+      totalLabel: '累计收款',
+      leftPartyLabel: '发包单位',
+      rightPartyLabel: '承包单位',
+    },
   },
 };
 
@@ -340,7 +339,7 @@ const ContractInfoCard: FC<{
   contractName: string;
   leftPartyName: string;
   rightPartyName: string;
-  config: CashVariantConfig;
+  config: ContractCardConfig;
 }> = ({ contract, contractName, leftPartyName, rightPartyName, config }) => {
   const totalValue = contract?.[config.totalKey];
   const hasTotal =
@@ -360,6 +359,18 @@ const ContractInfoCard: FC<{
           ) : null}
         </Space>
       ),
+    },
+    {
+      key: 'left_party',
+      label: config.leftPartyLabel,
+      span: 3,
+      children: leftPartyName || '-',
+    },
+    {
+      key: 'right_party',
+      label: config.rightPartyLabel,
+      span: 3,
+      children: rightPartyName || '-',
     },
     {
       key: 'contract_amt',
@@ -385,18 +396,6 @@ const ContractInfoCard: FC<{
         '-'
       ),
     },
-    {
-      key: 'left_party',
-      label: config.leftPartyLabel,
-      span: 3,
-      children: leftPartyName || '-',
-    },
-    {
-      key: 'right_party',
-      label: config.rightPartyLabel,
-      span: 3,
-      children: rightPartyName || '-',
-    },
   ];
   return (
     <Card>
@@ -419,6 +418,9 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
   const { token } = theme.useToken();
   const [activeTab, setActiveTab] = useState('contract');
   const [contract, setContract] = useState<CashContractInfo | null>(null);
+  const [mainContract, setMainContract] = useState<CashContractInfo | null>(
+    null,
+  );
   const [contractLoading, setContractLoading] = useState(false);
   const [history, setHistory] = useState<CashRecordDetail[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -437,11 +439,20 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
     Number(contract.id) === Number(contractId)
       ? contract
       : null;
+  const mainContractId = contractInfo?.main_contract_id;
+  const mainContractInfo =
+    mainContract &&
+    mainContractId !== null &&
+    mainContractId !== undefined &&
+    Number(mainContract.id) === Number(mainContractId)
+      ? mainContract
+      : null;
 
   useEffect(() => {
     if (!open) {
       setActiveTab('contract');
       setContract(null);
+      setMainContract(null);
       setHistory([]);
       setLogs([]);
     }
@@ -456,10 +467,14 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
       { method: 'GET' },
     )
       .then((res) => {
-        if (!cancelled) setContract(res.data?.contract ?? null);
+        if (cancelled) return;
+        setContract(res.data?.contract ?? null);
+        setMainContract(res.data?.mainContract ?? null);
       })
       .catch(() => {
-        if (!cancelled) setContract(null);
+        if (cancelled) return;
+        setContract(null);
+        setMainContract(null);
       })
       .finally(() => {
         if (!cancelled) setContractLoading(false);
@@ -545,43 +560,52 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
     : '-';
 
   const topItems: DescriptionsProps['items'] = displayData
-    ? [
-        {
-          key: 'contract',
-          label: config.contractFieldLabel,
-          children: contractName || '-',
-        },
-        {
-          key: 'apply_date',
-          label: config.applyDateLabel,
-          children: displayData.apply_date ?? '-',
-        },
-        {
-          key: 'biz_date',
-          label: config.bizDateLabel,
-          children: displayData[config.bizDateKey] ?? '-',
-        },
-        {
-          key: 'payer',
-          label: '付款方',
-          children: displayData.payer_name || '-',
-        },
-        {
-          key: 'payee',
-          label: '收款方',
-          children: displayData.payee_name || '-',
-        },
-        {
-          key: 'account',
-          label: '收款账户',
-          children: accountText,
-        },
-        {
-          key: 'remarks',
-          label: '备注项',
-          children: <RemarkValue value={displayData.remarks} />,
-        },
-      ]
+    ? config.topFields.map((key) => {
+        const map: Record<TopFieldKey, { label: string; children: ReactNode }> =
+          {
+            contract: {
+              label: config.contractFieldLabel,
+              children: contractName || '-',
+            },
+            apply_date: {
+              label: config.applyDateLabel,
+              children: displayData.apply_date ?? '-',
+            },
+            biz_date: {
+              label: config.bizDateLabel,
+              children: displayData[config.bizDateKey] ?? '-',
+            },
+            payer: {
+              label: '付款方',
+              children: displayData.payer_name || '-',
+            },
+            payee: {
+              label: '收款方',
+              children: displayData.payee_name || '-',
+            },
+            account: {
+              label: '收款账户',
+              children: accountText,
+            },
+            acct_name: {
+              label: '收款账户',
+              children: displayData.acct_name || '-',
+            },
+            acct_no: {
+              label: '收款账号',
+              children: displayData.acct_no || '-',
+            },
+            acct_bank: {
+              label: '开户银行',
+              children: displayData.acct_bank || '-',
+            },
+            remarks: {
+              label: '备注事项',
+              children: <RemarkValue value={displayData.remarks} />,
+            },
+          };
+        return { key, ...map[key] };
+      })
     : [];
 
   const historyColumns: TableProps<CashRecordDetail>['columns'] = [
@@ -643,13 +667,31 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
                 </Flex>
               </Card>
             ) : (
-              <ContractInfoCard
-                contract={contractInfo}
-                contractName={contractName}
-                leftPartyName={leftPartyName}
-                rightPartyName={rightPartyName}
-                config={config}
-              />
+              <Flex vertical gap="middle">
+                <ContractInfoCard
+                  contract={contractInfo}
+                  contractName={contractName}
+                  leftPartyName={leftPartyName}
+                  rightPartyName={rightPartyName}
+                  config={config}
+                />
+                {config.mainContractCard ? (
+                  <ContractInfoCard
+                    contract={mainContractInfo}
+                    contractName={
+                      (displayData.main_contract_name as
+                        | string
+                        | null
+                        | undefined) ||
+                      mainContractInfo?.contract_name ||
+                      ''
+                    }
+                    leftPartyName={mainContractInfo?.client_name || ''}
+                    rightPartyName={mainContractInfo?.org_name || ''}
+                    config={config.mainContractCard}
+                  />
+                ) : null}
+              </Flex>
             ),
         },
         {
@@ -706,6 +748,7 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
             <OperationLogPanel
               logs={logs}
               loading={logsLoading}
+              moduleKey={config.moduleKey}
               fieldLabels={config.logFieldLabels}
             />
           ),

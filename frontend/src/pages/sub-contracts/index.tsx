@@ -2,8 +2,9 @@ import { SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
 import { App, Button, Tag, Tooltip, theme } from 'antd';
 import type { ReactNode } from 'react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { request } from '@/api/request';
 import AmountProgress from '@/components/AmountProgress';
 import type {
   CrudFieldConfig,
@@ -21,12 +22,12 @@ import {
   SUB_CONTRACT_TYPE,
   SUB_CONTRACT_TYPE_OPTIONS,
 } from '@/constants/enums';
+import SubContractDetailDrawer from './components/SubContractDetailDrawer';
 import {
   createSubContractBonds,
   SubContractBondFields,
   syncSubContractBonds,
 } from './SubContractBondFields';
-import SubContractDetailDrawer from './SubContractDetailDrawer';
 
 interface SubContractRow {
   id: number;
@@ -148,11 +149,36 @@ const BOND_ICONS: Record<string, ReactNode> = {
 const SubContractPage: React.FC = () => {
   const { message } = App.useApp();
   const { token } = theme.useToken();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<SubContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<SubContractRow> | null>(null);
   // 从单位管理「分包」数量跳转而来时，用单位名称预置关键字筛选
   const keyword = searchParams.get('keyword');
+  const detailIdParam = searchParams.get('detailId');
+
+  // URL 直达：?detailId=xx 自动打开详情抽屉（仅首次无 detail 时生效）
+  useEffect(() => {
+    if (!detailIdParam || detail) return;
+    const targetId = Number(detailIdParam);
+    if (!Number.isInteger(targetId) || targetId <= 0) return;
+    request<{ success: boolean; data: { contract: SubContractRow } }>(
+      `/api/sub/${targetId}/summary`,
+      { method: 'GET' },
+    )
+      .then((res) => {
+        if (res.data?.contract) setDetail(res.data.contract);
+      })
+      .catch(() => {});
+  }, [detailIdParam, detail]);
+
+  const handleDetailClose = () => {
+    setDetail(null);
+    if (detailIdParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('detailId');
+      setSearchParams(next, { replace: true });
+    }
+  };
   const initialFilters = useMemo(
     () => (keyword ? { keyword } : undefined),
     [keyword],
@@ -413,9 +439,10 @@ const SubContractPage: React.FC = () => {
       <SubContractDetailDrawer
         open={Boolean(detail)}
         record={detail}
-        onClose={() => setDetail(null)}
+        onClose={handleDetailClose}
         onEdit={handleDetailEdit}
         onDelete={handleDetailDelete}
+        onChanged={() => crudRef.current?.reload()}
       />
     </>
   );

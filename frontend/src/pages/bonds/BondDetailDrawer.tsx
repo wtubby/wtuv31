@@ -10,6 +10,7 @@ import {
   enumColor,
   enumText,
 } from '@/constants/enums';
+import CounterpartyName from './CounterpartyName';
 
 export interface BondDetailRecord {
   id: number;
@@ -17,8 +18,12 @@ export interface BondDetailRecord {
   org_name?: string | null;
   main_contract_id?: number | null;
   main_contract_name?: string | null;
+  main_client_name?: string | null;
+  main_company_name?: string | null;
   sub_contract_id?: number | null;
   sub_contract_name?: string | null;
+  sub_vendor_name?: string | null;
+  sub_company_name?: string | null;
   type: string;
   status: string;
   plan_amt?: string | number | null;
@@ -101,7 +106,11 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
         span: 2,
         children: row.sub_contract_name || '-',
       },
-      { key: 'org_name', label: '签约主体', children: row.org_name || '-' },
+      {
+        key: 'counterparty',
+        label: '对手单位',
+        children: <CounterpartyName record={row} />,
+      },
       { key: 'issuer', label: '开立机构', children: row.issuer || '-' },
       {
         key: 'plan_amt',

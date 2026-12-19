@@ -162,7 +162,6 @@ function fileSnapshot(row) {
     size: Number(row.size),
     file_type: row.file_type,
     file_path: row.file_path,
-    version: row.version,
     remarks: row.remarks ?? null,
     creator_id: row.creator_id,
   };
@@ -693,10 +692,12 @@ router.get('/archive', async (req, res) => {
       action: 'export',
       operator: req.currentUser,
       changes: {
-        main_contract_id: mainContractId,
-        sub_contract_id: subContractId,
+        scope: subContractId !== null ? 'sub' : 'main',
+        contract_id: mainContractId,
         file_count: rows.length,
-        archive_name: zipName,
+        ...(subContractId !== null
+          ? { filters: { sub_contract_id: subContractId } }
+          : {}),
       },
     });
 
@@ -940,7 +941,7 @@ router.patch('/:id', async (req, res) => {
       if ((existing.file_tag ?? null) !== nextTag) {
         updates.push('file_tag = ?');
         params.push(nextTag);
-        changes.file_tag = { before: existing.file_tag ?? null, after: nextTag };
+        changes.file_tag = { from: existing.file_tag ?? null, to: nextTag };
       }
     }
 
@@ -957,7 +958,7 @@ router.patch('/:id', async (req, res) => {
       if ((existing.remarks ?? null) !== nextRemarks) {
         updates.push('remarks = ?');
         params.push(nextRemarks);
-        changes.remarks = { before: existing.remarks ?? null, after: nextRemarks };
+        changes.remarks = { from: existing.remarks ?? null, to: nextRemarks };
       }
     }
 

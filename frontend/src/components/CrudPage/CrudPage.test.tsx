@@ -10,10 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrudFieldConfig } from './index';
 import CrudPage from './index';
 
-const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
+const { requestMock, ocrStatusMock, recognizeOcrMock } = vi.hoisted(() => ({
+  requestMock: vi.fn(),
+  ocrStatusMock: vi.fn(),
+  recognizeOcrMock: vi.fn(),
+}));
 
 vi.mock('@/api/request', () => ({
   request: requestMock,
+}));
+
+vi.mock('@/api/ocr', () => ({
+  queryOcrStatus: ocrStatusMock,
+  recognizeInvoiceOcr: recognizeOcrMock,
 }));
 
 interface Row {
@@ -147,6 +156,31 @@ describe('CrudPage', () => {
         pageSize: expect.any(Number),
       }),
     );
+  });
+
+  it('baseParams are merged into list request params', async () => {
+    render(
+      <ConfigProvider>
+        <AntdApp>
+          <CrudPage<Row>
+            title="main"
+            apiBase="/api/main"
+            columns={columns}
+            fields={fields}
+            baseParams={{ main_contract_id: 9 }}
+          />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+    await waitFor(() => {
+      const listCall = requestMock.mock.calls.find(
+        ([url, options]) =>
+          url === '/api/main' && (options?.method ?? 'GET') === 'GET',
+      );
+      expect(listCall?.[1]?.params).toEqual(
+        expect.objectContaining({ main_contract_id: 9 }),
+      );
+    });
   });
 
   it('工具栏筛选：切换状态与输入关键字后自动携带查询参数', async () => {
@@ -401,5 +435,173 @@ describe('CrudPage', () => {
         }),
       );
     });
+  });
+
+  const invoiceFields: CrudFieldConfig[] = [
+    {
+      name: 'main_contract_id',
+      label: '关联总包合同',
+      type: 'select',
+      required: true,
+      optionsUrl: '/api/options/main-contracts',
+      fillFromOption: { buyer_name: 'client_name', seller_name: 'org_name' },
+      span: 24,
+    },
+    { name: 'buyer_name', label: '购买方名称', type: 'text', required: true },
+    { name: 'seller_name', label: '销售方名称', type: 'text', required: true },
+  ];
+
+  function mockInvoiceRequests() {
+    requestMock.mockImplementation(
+      async (url: string, options?: { method?: string }) => {
+        const method = options?.method ?? 'GET';
+        if (url === '/api/out' && method === 'GET') {
+          return { success: true, data: [], total: 0 };
+        }
+        if (url === '/api/options/main-contracts' && method === 'GET') {
+          return {
+            success: true,
+            data: [
+              {
+                value: 1,
+                label: '测试合同',
+                client_name: '合同购买方',
+                org_name: '合同销售方',
+              },
+            ],
+          };
+        }
+        return { success: true, data: [] };
+      },
+    );
+  }
+
+  function renderInvoicePage() {
+    return render(
+      <ConfigProvider>
+        <AntdApp>
+          <CrudPage<Row>
+            title="销项发票"
+            apiBase="/api/out"
+            columns={columns}
+            fields={invoiceFields}
+            recordFiles={{ biz: 'out', enableOcr: true }}
+          />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+  }
+
+  function selectOcrFile() {
+    const ocrButton = screen.getByRole('button', { name: /上传发票识别/ });
+    const input = ocrButton
+      .closest('.ant-upload')
+      ?.querySelector('input[type="file"]') as HTMLInputElement | null;
+    expect(input).toBeTruthy();
+    const file = new File(['invoice'], 'invoice.pdf', {
+      type: 'application/pdf',
+    });
+    fireEvent.change(input as HTMLInputElement, { target: { files: [file] } });
+  }
+
+  it('先选合同后识别发票：双方不一致时以 OCR 为准并提示差异', async () => {
+    ocrStatusMock.mockResolvedValue({ success: true, data: { enabled: true } });
+    recognizeOcrMock.mockResolvedValue({
+      inv_no: null,
+      inv_date: null,
+      inv_amt: null,
+      tax_rate: null,
+      buyer_name: '识别购买方',
+      seller_name: '合同销售方',
+      remarks: null,
+    });
+    mockInvoiceRequests();
+    renderInvoicePage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /新建销项发票/ }),
+    );
+    fireEvent.mouseDown(await screen.findByLabelText('关联总包合同'));
+    fireEvent.click(await screen.findByText('测试合同'));
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText('购买方名称') as HTMLInputElement).value,
+      ).toBe('合同购买方');
+      expect(
+        (screen.getByLabelText('销售方名称') as HTMLInputElement).value,
+      ).toBe('合同销售方');
+    });
+
+    await screen.findByRole('button', { name: /上传发票识别/ });
+    selectOcrFile();
+
+    expect(
+      await screen.findByText('识别结果与已填写内容不一致，已按识别结果更新'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('购买方名称：原「合同购买方」→ 识别「识别购买方」'),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText('购买方名称') as HTMLInputElement).value,
+    ).toBe('识别购买方');
+    expect(
+      (screen.getByLabelText('销售方名称') as HTMLInputElement).value,
+    ).toBe('合同销售方');
+  });
+
+  it('先识别发票后选合同：保留 OCR 结果不覆盖并提示合同带出差异', async () => {
+    ocrStatusMock.mockResolvedValue({ success: true, data: { enabled: true } });
+    recognizeOcrMock.mockResolvedValue({
+      inv_no: null,
+      inv_date: null,
+      inv_amt: null,
+      tax_rate: null,
+      buyer_name: '识别购买方',
+      seller_name: '识别销售方',
+      remarks: null,
+    });
+    mockInvoiceRequests();
+    renderInvoicePage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /新建销项发票/ }),
+    );
+    await screen.findByRole('button', { name: /上传发票识别/ });
+    selectOcrFile();
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText('购买方名称') as HTMLInputElement).value,
+      ).toBe('识别购买方');
+      expect(
+        (screen.getByLabelText('销售方名称') as HTMLInputElement).value,
+      ).toBe('识别销售方');
+    });
+
+    fireEvent.mouseDown(await screen.findByLabelText('关联总包合同'));
+    fireEvent.click(await screen.findByText('测试合同'));
+
+    expect(
+      await screen.findByText(
+        '所选合同带出的信息与发票识别结果不一致，已保留识别结果',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        '购买方名称：保留识别值「识别购买方」，合同带出「合同购买方」',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        '销售方名称：保留识别值「识别销售方」，合同带出「合同销售方」',
+      ),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText('购买方名称') as HTMLInputElement).value,
+    ).toBe('识别购买方');
+    expect(
+      (screen.getByLabelText('销售方名称') as HTMLInputElement).value,
+    ).toBe('识别销售方');
   });
 });

@@ -164,7 +164,13 @@ const fields: CrudFieldConfig[] = [
     placeholder: '选择合同后自动带出',
   },
   // 第四行：付款金额 / 合同金额（自动带出，只读）
-  { name: 'pay_amt', label: '付款金额', type: 'decimal', required: true },
+  {
+    name: 'pay_amt',
+    label: '付款金额',
+    type: 'decimal',
+    required: true,
+    forbidZero: true,
+  },
   {
     name: 'contract_amt',
     label: '合同金额',

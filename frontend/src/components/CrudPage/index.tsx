@@ -62,6 +62,11 @@ export interface CrudFieldConfig {
   maxLength?: number;
   defaultValue?: string | number | null;
   precision?: number;
+  /**
+   * 数值型字段禁止录入 0（发票金额等业务上不允许 0 的字段）。
+   * 注意：与负数兼容，不要用 InputNumber 的 min 表达“不等于 0”。
+   */
+  forbidZero?: boolean;
   /** 栅格宽度（1-24），默认 12 */
   span?: number;
   /** 编辑时禁用（例如主键类字段） */
@@ -116,6 +121,8 @@ export interface CrudPageApi<T> {
   openEdit: (record: T) => void;
   /** 删除记录，成功返回 true */
   remove: (record: T) => Promise<boolean>;
+  /** 重新加载列表（供详情抽屉等外部入口在数据变更后刷新） */
+  reload: () => void;
 }
 
 export interface CrudToolbarFilterOption {
@@ -171,6 +178,8 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   scrollX?: number;
   /** 表格分页默认每页条数，默认 10 */
   pageSize?: number;
+  /** 列表查询固定附加参数（如按合同过滤），不会被表格筛选覆盖 */
+  baseParams?: Record<string, unknown>;
   /** 新建/编辑弹窗是否用两列布局，默认 true */
   twoColumn?: boolean;
   /** 追加到操作列的其他按钮（显示在编辑/删除之前） */
@@ -242,25 +251,31 @@ const DisplayField: FC<DisplayFieldProps> = ({ field, form, options }) => {
 };
 
 function buildRules(field: CrudFieldConfig): FormRule[] {
-  if (!field.required || field.type === 'display' || field.type === 'switch') {
+  if (field.type === 'display' || field.type === 'switch') {
     return [];
   }
-  const isText = field.type === 'text' || field.type === 'textarea';
-  if (isText) {
-    return [
-      {
-        required: true,
-        whitespace: true,
-        message: `请填写${field.label}`,
-      },
-    ];
+  const rules: FormRule[] = [];
+  if (field.required) {
+    const isText = field.type === 'text' || field.type === 'textarea';
+    rules.push(
+      isText
+        ? { required: true, whitespace: true, message: `请填写${field.label}` }
+        : { required: true, message: `请选择${field.label}` },
+    );
   }
-  return [
-    {
-      required: true,
-      message: `请选择${field.label}`,
-    },
-  ];
+  if (field.forbidZero) {
+    rules.push({
+      validator: (_rule: unknown, value: unknown) => {
+        if (value === undefined || value === null || value === '') {
+          return Promise.resolve();
+        }
+        return Number(value) === 0
+          ? Promise.reject(new Error(`${field.label}不能为 0`))
+          : Promise.resolve();
+      },
+    });
+  }
+  return rules;
 }
 
 function toFormValue(field: CrudFieldConfig, raw: FieldValue): FieldValue {
@@ -386,6 +401,7 @@ function initialKeywordInputs(
 function CrudPage<T extends Record<string, unknown>>({
   title,
   apiBase,
+  baseParams,
   columns,
   fields,
   rowKey = 'id',
@@ -409,9 +425,14 @@ function CrudPage<T extends Record<string, unknown>>({
   initialFilters,
   emptyText,
 }: CrudPageProps<T>) {
-  const { message } = App.useApp();
+  const { message, notification } = App.useApp();
   const actionRef = useRef<ActionType | null>(null);
   const recordFilesRef = useRef<RecordFilesFieldApi | null>(null);
+  /**
+   * 由发票 OCR 回填的字段集合：原则以 OCR 为准，
+   * 先识别后选合同时保留 OCR 值不覆盖并提示差异；用户手工改动该字段后解除标记。
+   */
+  const ocrFieldsRef = useRef<Set<string>>(new Set());
   const [optionsMap, setOptionsMap] = useState<Record<string, CrudOption[]>>(
     {},
   );
@@ -603,6 +624,7 @@ function CrudPage<T extends Record<string, unknown>>({
     const initialValues = buildInitialValues(editing);
     form.resetFields();
     form.setFieldsValue(initialValues);
+    ocrFieldsRef.current = new Set();
     setFormValues(initialValues);
   }, [modalOpen, editing, form]);
 
@@ -611,7 +633,12 @@ function CrudPage<T extends Record<string, unknown>>({
     changed: Record<string, unknown>,
     allValues: Record<string, unknown>,
   ) => {
+    // 用户直接改动了 OCR 回填字段，视为放弃该字段的识别结果，后续选合同可正常带出覆盖
+    for (const name of Object.keys(changed)) {
+      ocrFieldsRef.current.delete(name);
+    }
     let extra: Record<string, unknown> | null = null;
+    const ocrConflicts: string[] = [];
     for (const field of fields) {
       if (!Object.hasOwn(changed, field.name)) {
         continue;
@@ -634,9 +661,24 @@ function CrudPage<T extends Record<string, unknown>>({
             for (const [target, optionKey] of Object.entries(
               field.fillFromOption,
             )) {
-              const value = matched[optionKey];
-              extra[target] =
-                value === undefined || value === null ? '' : value;
+              const rawValue = matched[optionKey];
+              const value =
+                rawValue === undefined || rawValue === null ? '' : rawValue;
+              // 先识别发票后选合同：以 OCR 结果为准，不覆盖，记录双方差异稍后提示
+              if (ocrFieldsRef.current.has(target)) {
+                const currentText = String(allValues[target] ?? '').trim();
+                const nextText = String(value).trim();
+                if (currentText && nextText && currentText !== nextText) {
+                  const targetLabel =
+                    fields.find((item) => item.name === target)?.label ??
+                    target;
+                  ocrConflicts.push(
+                    `${targetLabel}：保留识别值「${currentText}」，合同带出「${nextText}」`,
+                  );
+                }
+                continue;
+              }
+              extra[target] = value;
             }
           }
         }
@@ -659,6 +701,18 @@ function CrudPage<T extends Record<string, unknown>>({
     if (extra) {
       form.setFieldsValue(extra as never);
       nextValues = { ...allValues, ...extra };
+    }
+    if (ocrConflicts.length) {
+      notification.warning({
+        title: '所选合同带出的信息与发票识别结果不一致，已保留识别结果',
+        description: (
+          <div>
+            {ocrConflicts.map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+          </div>
+        ),
+      });
     }
     setFormValues(nextValues);
   };
@@ -760,6 +814,7 @@ function CrudPage<T extends Record<string, unknown>>({
       openCreate,
       openEdit,
       remove: handleDelete,
+      reload: () => actionRef.current?.reload(),
     };
   });
 
@@ -960,6 +1015,11 @@ function CrudPage<T extends Record<string, unknown>>({
             }
             form={form}
             deferUpload
+            onOcrApplied={(names) => {
+              for (const name of names) {
+                ocrFieldsRef.current.add(name);
+              }
+            }}
           />
         </div>
       ) : null}
@@ -1009,6 +1069,7 @@ function CrudPage<T extends Record<string, unknown>>({
           }>(apiBase, {
             method: 'GET',
             params: {
+              ...baseParams,
               ...params,
               ...(sortField && sortOrder
                 ? {

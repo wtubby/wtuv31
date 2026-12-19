@@ -20,6 +20,7 @@ import {
   enumText,
 } from '@/constants/enums';
 import BondDetailDrawer from './BondDetailDrawer';
+import CounterpartyName from './CounterpartyName';
 
 interface BondRow {
   id: number;
@@ -27,8 +28,12 @@ interface BondRow {
   org_name?: string | null;
   main_contract_id?: number | null;
   main_contract_name?: string | null;
+  main_client_name?: string | null;
+  main_company_name?: string | null;
   sub_contract_id?: number | null;
   sub_contract_name?: string | null;
+  sub_vendor_name?: string | null;
+  sub_company_name?: string | null;
   type: string;
   status: string;
   plan_amt?: string | number | null;
@@ -227,11 +232,12 @@ const BondPage: React.FC = () => {
       },
     },
     {
-      title: '签约主体',
-      dataIndex: 'org_name',
-      width: 140,
+      title: '对手单位',
+      dataIndex: 'main_client_name',
+      width: 160,
       search: false,
       ellipsis: true,
+      render: (_, record) => <CounterpartyName record={record} />,
     },
     {
       title: '担保类型',

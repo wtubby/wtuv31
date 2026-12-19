@@ -21,6 +21,12 @@ import {
   LOG_MODULE,
   LOG_MODULE_OPTIONS,
 } from '@/constants/enums';
+import {
+  formatPermissionText,
+  logFieldLabel,
+  logFieldValueText,
+  logModuleLabel,
+} from '@/constants/logFields';
 
 interface LogRow {
   id: number;
@@ -63,12 +69,6 @@ interface ChangeEntry {
   text: string;
 }
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '-';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
 function formatChanges(changes: unknown): string {
   if (changes === null || changes === undefined || changes === '') {
     return '-';
@@ -83,8 +83,37 @@ function formatChanges(changes: unknown): string {
   return JSON.stringify(changes, null, 2);
 }
 
-/** 解析变更内容：{ 字段: { before, after } } 解析为字段差异，其余作为快照 */
-function parseChanges(changes: unknown): {
+function isDiffEntry(
+  value: unknown,
+): value is { from?: unknown; to?: unknown } {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    (Object.hasOwn(value as object, 'from') ||
+      Object.hasOwn(value as object, 'to'))
+  );
+}
+
+function isNestedPermissionEntry(key: string, value: unknown): boolean {
+  if (
+    key !== 'permissions' ||
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value)
+  ) {
+    return false;
+  }
+  return Object.values(value as Record<string, unknown>).some((item) =>
+    isDiffEntry(item),
+  );
+}
+
+/** 解析变更内容：{字段:{from,to}} 解析为字段差异，其余作为扁平快照 */
+function parseChanges(
+  changes: unknown,
+  moduleKey?: string,
+): {
   entries: ChangeEntry[];
   raw: string;
 } {
@@ -103,24 +132,31 @@ function parseChanges(changes: unknown): {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { entries: [], raw };
   }
+  const module = moduleKey ?? '';
   const entries: ChangeEntry[] = [];
   for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'id') continue;
-    if (val && typeof val === 'object' && !Array.isArray(val)) {
-      const obj = val as Record<string, unknown>;
-      if ('before' in obj || 'after' in obj) {
+    const label = logFieldLabel(module, key);
+    if (isNestedPermissionEntry(key, val)) {
+      for (const [modKey, item] of Object.entries(
+        val as Record<string, unknown>,
+      )) {
+        if (!isDiffEntry(item)) continue;
         entries.push({
-          label: key,
-          text: `${formatValue(obj.before)} → ${formatValue(obj.after)}`,
+          label: `${label}·${logModuleLabel(modKey)}`,
+          text: `${formatPermissionText(item.from)} → ${formatPermissionText(item.to)}`,
         });
-        continue;
       }
-      if ('changed' in obj) {
-        entries.push({ label: key, text: '已修改' });
-        continue;
-      }
+      continue;
     }
-    entries.push({ label: key, text: formatValue(val) });
+    if (isDiffEntry(val)) {
+      entries.push({
+        label,
+        text: `${logFieldValueText(module, key, val.from)} → ${logFieldValueText(module, key, val.to)}`,
+      });
+      continue;
+    }
+    entries.push({ label, text: logFieldValueText(module, key, val) });
   }
   return { entries, raw };
 }
@@ -235,7 +271,7 @@ const LogPage: React.FC = () => {
         if (!record.changes) {
           return '-';
         }
-        const { entries, raw } = parseChanges(record.changes);
+        const { entries, raw } = parseChanges(record.changes, record.module);
         if (entries.length === 0) {
           return (
             <Flex align="center" gap={8}>

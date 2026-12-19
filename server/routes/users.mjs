@@ -304,7 +304,7 @@ router.put('/:id', async (req, res) => {
       if (fullName !== existing.full_name) {
         updates.push('full_name = ?');
         values.push(fullName);
-        changes.full_name = { before: existing.full_name, after: fullName };
+        changes.full_name = { from: existing.full_name, to: fullName };
       }
     }
 
@@ -319,7 +319,7 @@ router.put('/:id', async (req, res) => {
       if (nextRole !== existing.role) {
         updates.push('role = ?');
         values.push(nextRole);
-        changes.role = { before: existing.role, after: nextRole };
+        changes.role = { from: existing.role, to: nextRole };
       }
     }
 
@@ -334,7 +334,7 @@ router.put('/:id', async (req, res) => {
       if (nextStatus !== existing.status) {
         updates.push('status = ?');
         values.push(nextStatus);
-        changes.status = { before: existing.status, after: nextStatus };
+        changes.status = { from: existing.status, to: nextStatus };
       }
     }
 
@@ -348,8 +348,8 @@ router.put('/:id', async (req, res) => {
         updates.push('data_scope = ?');
         values.push(body.data_scope);
         changes.data_scope = {
-          before: existing.data_scope,
-          after: body.data_scope,
+          from: existing.data_scope,
+          to: body.data_scope,
         };
       }
     }
@@ -375,7 +375,7 @@ router.put('/:id', async (req, res) => {
       if (orgId !== existing.org_id) {
         updates.push('org_id = ?');
         values.push(orgId);
-        changes.org_id = { before: existing.org_id, after: orgId };
+        changes.org_id = { from: existing.org_id, to: orgId };
       }
     }
 
@@ -394,7 +394,8 @@ router.put('/:id', async (req, res) => {
       const passwordHash = await bcrypt.hash(password, 10);
       updates.push('password = ?', 'token_version = token_version + 1');
       values.push(passwordHash);
-      changes.password = { changed: true };
+      // 管理员重置密码：仅保留脱敏审计，不落明文与 hash
+      changes.password = { from: '***', to: '已重置' };
     }
 
     // 安全保护：不能禁用自己；系统至少保留一个启用的管理员
@@ -628,8 +629,9 @@ router.put('/:id/permissions', async (req, res) => {
     );
 
     const before = await readPermissions(conn, id);
+    const beforeMap = new Map(before.map((item) => [item.moduleKey, item]));
     const after = [];
-    let changed = false;
+    const permissionDiff = {};
 
     for (const module of MODULES) {
       const next = incoming.get(module.key) ?? {
@@ -641,6 +643,22 @@ router.put('/:id/permissions', async (req, res) => {
         canView: next.canView,
         canEdit: next.canEdit,
       });
+      const prev = beforeMap.get(module.key) ?? {
+        canView: false,
+        canEdit: false,
+      };
+      if (prev.canView !== next.canView || prev.canEdit !== next.canEdit) {
+        permissionDiff[module.key] = {
+          from: {
+            can_view: Boolean(prev.canView),
+            can_edit: Boolean(prev.canEdit),
+          },
+          to: {
+            can_view: Boolean(next.canView),
+            can_edit: Boolean(next.canEdit),
+          },
+        };
+      }
       const existing = existingMap.get(module.key);
       const nextView = next.canView ? 1 : 0;
       const nextEdit = next.canEdit ? 1 : 0;
@@ -650,14 +668,12 @@ router.put('/:id/permissions', async (req, res) => {
           Number(existing.can_view) !== nextView ||
           Number(existing.can_edit) !== nextEdit
         ) {
-          changed = true;
           await conn.query(
             'UPDATE user_permissions SET can_view = ?, can_edit = ?, version = version + 1, updated_at = NOW() WHERE id = ?',
             [nextView, nextEdit, existing.id],
           );
         }
       } else if (nextView || nextEdit) {
-        changed = true;
         await conn.query(
           `INSERT INTO user_permissions
              (user_id, module_key, can_view, can_edit, version, creator_id, created_at, updated_at)
@@ -667,14 +683,14 @@ router.put('/:id/permissions', async (req, res) => {
       }
     }
 
-    if (changed) {
+    if (Object.keys(permissionDiff).length > 0) {
       await writeOpLog(conn, {
         module: 'user',
         recordId: id,
         recordLabel: user.username,
         action: 'update',
         operator: req.currentUser,
-        changes: { permissions: { before, after } },
+        changes: { permissions: permissionDiff },
       });
     }
     await conn.commit();

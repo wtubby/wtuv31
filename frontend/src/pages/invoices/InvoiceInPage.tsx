@@ -62,7 +62,14 @@ const fields: CrudFieldConfig[] = [
     required: true,
     maxLength: 200,
   },
-  { name: 'inv_amt', label: '发票金额', type: 'decimal', required: true },
+  {
+    name: 'inv_amt',
+    label: '发票金额',
+    type: 'decimal',
+    required: true,
+    // 支持红字发票负数，但禁止 0 元
+    forbidZero: true,
+  },
   {
     name: 'tax_rate',
     label: '税率(%)',

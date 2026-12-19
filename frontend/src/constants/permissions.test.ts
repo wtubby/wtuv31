@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ModulePermission } from './permissions';
-import { resolveModuleAccess } from './permissions';
+import { resolveModuleAccess, resolveModuleEdit } from './permissions';
 
 const makePermissions = (
   entries: Partial<Record<string, boolean>>,
@@ -73,5 +73,50 @@ describe('constants/permissions resolveModuleAccess', () => {
     expect(
       resolveModuleAccess({ role: 'user', permissions: null }, 'main'),
     ).toBe(false);
+  });
+});
+
+describe('constants/permissions resolveModuleEdit', () => {
+  it('管理员默认可编辑所有模块', () => {
+    expect(resolveModuleEdit({ role: 'admin', permissions: [] }, 'main')).toBe(
+      true,
+    );
+    expect(
+      resolveModuleEdit({ role: 'admin', permissions: [] }, 'system'),
+    ).toBe(true);
+  });
+
+  it('普通用户仅 canEdit 为真时可编辑', () => {
+    const permissions: ModulePermission[] = [
+      { moduleKey: 'main', canView: true, canEdit: false },
+      { moduleKey: 'sub', canView: true, canEdit: true },
+    ];
+    expect(resolveModuleEdit({ role: 'finance', permissions }, 'main')).toBe(
+      false,
+    );
+    expect(resolveModuleEdit({ role: 'finance', permissions }, 'sub')).toBe(
+      true,
+    );
+    expect(resolveModuleEdit({ role: 'finance', permissions }, 'bond')).toBe(
+      false,
+    );
+  });
+
+  it('仅管理员模块普通用户即使配置也不可编辑', () => {
+    const permissions: ModulePermission[] = [
+      { moduleKey: 'system', canView: true, canEdit: true },
+    ];
+    expect(resolveModuleEdit({ role: 'finance', permissions }, 'system')).toBe(
+      false,
+    );
+  });
+
+  it('未登录或权限缺失时不可编辑', () => {
+    expect(resolveModuleEdit({ role: null, permissions: [] }, 'main')).toBe(
+      false,
+    );
+    expect(resolveModuleEdit({ role: 'user', permissions: null }, 'main')).toBe(
+      false,
+    );
   });
 });

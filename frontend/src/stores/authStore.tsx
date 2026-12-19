@@ -11,7 +11,10 @@ import {
 import type { CurrentUser } from '@/api/auth';
 import { logoutAccount, queryCurrentUser } from '@/api/auth';
 import type { ModulePermission } from '@/constants/permissions';
-import { resolveModuleAccess } from '@/constants/permissions';
+import {
+  resolveModuleAccess,
+  resolveModuleEdit,
+} from '@/constants/permissions';
 
 interface AuthContextValue {
   user: CurrentUser | null;
@@ -24,6 +27,8 @@ interface AuthContextValue {
   refreshUser: (options?: { silent?: boolean }) => Promise<CurrentUser | null>;
   logout: () => Promise<void>;
   canAccessModule: (moduleKey: string) => boolean;
+  /** 是否可以编辑指定模块（can_edit），用于控制写操作按钮可见性 */
+  canEditModule: (moduleKey: string) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -99,6 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const canAdmin = role === 'admin';
     const canAccessModule = (moduleKey: string) =>
       resolveModuleAccess({ role, permissions }, moduleKey);
+    const canEditModule = (moduleKey: string) =>
+      resolveModuleEdit({ role, permissions }, moduleKey);
     return {
       user,
       role,
@@ -109,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       logout,
       canAccessModule,
+      canEditModule,
     };
   }, [user, loading, initialized, permissions, refreshUser, logout]);
 

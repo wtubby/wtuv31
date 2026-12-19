@@ -35,6 +35,7 @@ import OperationLogPanel, {
 } from '@/components/OperationLogPanel';
 import RecordFilesField from '@/components/RecordFilesField';
 import { CONTRACT_STATUS, enumColor, enumText } from '@/constants/enums';
+import { LOG_FIELDS } from '@/constants/logFields';
 import InvoiceOutPrintTemplate, {
   printInvoiceOutTemplate,
 } from './InvoiceOutPrintTemplate';
@@ -135,25 +136,6 @@ const VARIANT_CONFIG: Record<InvoiceVariant, VariantConfig> = {
     deleteTitle: '确定删除该进项发票吗？',
     tagColor: 'cyan',
   },
-};
-
-const INVOICE_LOG_FIELD_LABELS: Record<string, string> = {
-  id: 'ID',
-  org_id: '签约主体',
-  org_name: '签约主体',
-  inv_no: '发票号码',
-  inv_code: '发票代码',
-  inv_date: '开票日期',
-  inv_amt: '发票金额',
-  tax_rate: '税率(%)',
-  buyer_name: '购买方名称',
-  seller_name: '销售方名称',
-  main_contract_id: '关联总包合同',
-  main_contract_name: '关联总包合同',
-  sub_contract_id: '关联分包合同',
-  sub_contract_name: '关联分包合同',
-  remarks: '备注',
-  version: '版本',
 };
 
 const AMOUNT_FORMATTER = new Intl.NumberFormat('zh-CN', {
@@ -662,7 +644,8 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
             <OperationLogPanel
               logs={logs}
               loading={logsLoading}
-              fieldLabels={INVOICE_LOG_FIELD_LABELS}
+              moduleKey={variant}
+              fieldLabels={LOG_FIELDS[variant].fields}
             />
           ),
         },

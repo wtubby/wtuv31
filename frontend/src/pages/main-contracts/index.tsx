@@ -1,7 +1,8 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { Button, Tag } from 'antd';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { request } from '@/api/request';
 import AmountProgress from '@/components/AmountProgress';
 import type {
   CrudFieldConfig,
@@ -15,7 +16,7 @@ import {
   enumColor,
   enumText,
 } from '@/constants/enums';
-import MainContractDetailDrawer from './MainContractDetailDrawer';
+import MainContractDetailDrawer from './components/MainContractDetailDrawer';
 
 interface MainContractRow {
   id: number;
@@ -106,11 +107,36 @@ const toolbarFilters: CrudToolbarFilter[] = [
 ];
 
 const MainContractPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<MainContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<MainContractRow> | null>(null);
   // 从单位管理「总包」数量跳转而来时，用单位名称预置关键字筛选
   const keyword = searchParams.get('keyword');
+  const detailIdParam = searchParams.get('detailId');
+
+  // URL 直达：?detailId=xx 自动打开详情抽屉（仅首次无 detail 时生效）
+  useEffect(() => {
+    if (!detailIdParam || detail) return;
+    const targetId = Number(detailIdParam);
+    if (!Number.isInteger(targetId) || targetId <= 0) return;
+    request<{ success: boolean; data: { contract: MainContractRow } }>(
+      `/api/main/${targetId}/summary`,
+      { method: 'GET' },
+    )
+      .then((res) => {
+        if (res.data?.contract) setDetail(res.data.contract);
+      })
+      .catch(() => {});
+  }, [detailIdParam, detail]);
+
+  const handleDetailClose = () => {
+    setDetail(null);
+    if (detailIdParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('detailId');
+      setSearchParams(next, { replace: true });
+    }
+  };
   const initialFilters = useMemo(
     () => (keyword ? { keyword } : undefined),
     [keyword],
@@ -269,9 +295,10 @@ const MainContractPage: React.FC = () => {
       <MainContractDetailDrawer
         open={Boolean(detail)}
         record={detail}
-        onClose={() => setDetail(null)}
+        onClose={handleDetailClose}
         onEdit={handleDetailEdit}
         onDelete={handleDetailDelete}
+        onChanged={() => crudRef.current?.reload()}
       />
     </>
   );
