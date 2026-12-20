@@ -82,10 +82,7 @@ async function readPermissions(conn, userId) {
 /** 列表 GET /api/users */
 router.get('/', async (req, res) => {
   try {
-    const current = Math.max(
-      Number.parseInt(req.query.current, 10) || 1,
-      1,
-    );
+    const current = Math.max(Number.parseInt(req.query.current, 10) || 1, 1);
     const pageSize = Math.min(
       Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
       100,
@@ -159,7 +156,8 @@ router.get('/meta', async (_req, res) => {
 /** 新建用户 POST /api/users */
 router.post('/', async (req, res) => {
   const body = req.body ?? {};
-  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const username =
+    typeof body.username === 'string' ? body.username.trim() : '';
   const password = typeof body.password === 'string' ? body.password : '';
   const fullName =
     typeof body.full_name === 'string' ? body.full_name.trim() : '';
@@ -468,8 +466,7 @@ router.delete('/:id', async (req, res) => {
     return;
   }
   const rawVersion = req.query.version;
-  const version =
-    rawVersion === undefined ? null : Number(rawVersion);
+  const version = rawVersion === undefined ? null : Number(rawVersion);
   if (version !== null && (!Number.isInteger(version) || version < 0)) {
     fail(res, '版本号不合法');
     return;

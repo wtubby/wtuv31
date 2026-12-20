@@ -3,10 +3,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.mjs';
 import {
-  getModulePermissions,
-  MODULE_LABELS,
-} from '../utils/permissions.mjs';
-import { loadOcrSettings, OCR_EXT_SET, recognizeInvoice } from '../utils/ocr.mjs';
+  loadOcrSettings,
+  OCR_EXT_SET,
+  recognizeInvoice,
+} from '../utils/ocr.mjs';
+import { getModulePermissions, MODULE_LABELS } from '../utils/permissions.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -14,7 +15,10 @@ router.use(requireAuth);
 const MAX_OCR_FILE_BYTES = 8 * 1024 * 1024;
 
 function extOf(filename) {
-  return path.extname(String(filename ?? '')).toLowerCase().slice(1);
+  return path
+    .extname(String(filename ?? ''))
+    .toLowerCase()
+    .slice(1);
 }
 
 function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
@@ -58,7 +62,10 @@ async function runOcrUpload(req, res) {
         reject(bizError('文件过大，发票识别要求文件不超过 8MB'));
         return;
       }
-      if (error?.code === 'LIMIT_UNEXPECTED_FILE' || error?.code === 'LIMIT_FILE_COUNT') {
+      if (
+        error?.code === 'LIMIT_UNEXPECTED_FILE' ||
+        error?.code === 'LIMIT_FILE_COUNT'
+      ) {
         reject(bizError('一次只能识别一个发票文件'));
         return;
       }

@@ -52,7 +52,11 @@ async function fetchJson(url, options, timeoutMs = 15000) {
   return json;
 }
 
-async function getAccessToken(apiKey, secretKey, { forceRefresh = false } = {}) {
+async function getAccessToken(
+  apiKey,
+  secretKey,
+  { forceRefresh = false } = {},
+) {
   const cacheKey = `${apiKey}:${secretKey}`;
   const cached = tokenCache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -69,7 +73,9 @@ async function getAccessToken(apiKey, secretKey, { forceRefresh = false } = {}) 
   });
   if (!json?.access_token) {
     const msg = json?.error_description || json?.error || '获取识别令牌失败';
-    throw ocrError(`发票识别鉴权失败：${msg}，请检查识别 API Key / Secret Key 配置`);
+    throw ocrError(
+      `发票识别鉴权失败：${msg}，请检查识别 API Key / Secret Key 配置`,
+    );
   }
   const expiresIn = Number(json.expires_in) || 2592000;
   // 提前 5 分钟刷新，避免边界过期
@@ -209,7 +215,10 @@ export function normalizeVatInvoice(words = {}) {
 export async function recognizeInvoice({ buffer, ext }) {
   const settings = await loadOcrSettings();
   if (!settings.enabled) {
-    throw ocrError('发票识别未开启，请先在系统设置中启用并配置识别凭据', 'OCR_DISABLED');
+    throw ocrError(
+      '发票识别未开启，请先在系统设置中启用并配置识别凭据',
+      'OCR_DISABLED',
+    );
   }
   const lowerExt = String(ext || '').toLowerCase();
   if (!OCR_EXT_SET.has(lowerExt)) {

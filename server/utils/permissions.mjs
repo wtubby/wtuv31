@@ -1,7 +1,9 @@
-import { queryOne } from '../db.mjs';
 import { MODULES } from '../constants/users.mjs';
+import { queryOne } from '../db.mjs';
 
-export const MODULE_LABELS = new Map(MODULES.map((item) => [item.key, item.label]));
+export const MODULE_LABELS = new Map(
+  MODULES.map((item) => [item.key, item.label]),
+);
 
 export function isAdmin(user) {
   return user?.role === 'admin';
@@ -65,10 +67,11 @@ export function requireModulePermission(moduleKey, options = {}) {
         next();
         return;
       }
-      const action =
-        ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method).toUpperCase())
-          ? 'view'
-          : 'edit';
+      const action = ['GET', 'HEAD', 'OPTIONS'].includes(
+        String(req.method).toUpperCase(),
+      )
+        ? 'view'
+        : 'edit';
       const perms = await getModulePermissions(user, moduleKey);
       const allowed = action === 'view' ? perms.canView : perms.canEdit;
       if (!allowed) {

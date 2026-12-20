@@ -37,8 +37,9 @@ export async function loadUploadSettings() {
   }
 
   const rawRoot =
-    String(map.get('upload_root') ?? process.env.UPLOAD_ROOT ?? DEFAULT_UPLOAD_ROOT).trim() ||
-    DEFAULT_UPLOAD_ROOT;
+    String(
+      map.get('upload_root') ?? process.env.UPLOAD_ROOT ?? DEFAULT_UPLOAD_ROOT,
+    ).trim() || DEFAULT_UPLOAD_ROOT;
   const uploadRoot = path.resolve(process.cwd(), rawRoot);
 
   const maxSizeMbNum = Number(map.get('upload_max_size_mb'));

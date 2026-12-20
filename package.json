@@ -13,8 +13,8 @@
     "tsc": "npm --prefix frontend run tsc",
     "test": "npm --prefix frontend run test",
     "lint": "npm --prefix frontend run tsc && npx antd lint frontend/src",
-    "biome": "biome check --write frontend/src scripts",
-    "biome:lint": "biome lint frontend/src scripts",
+    "biome": "biome check --write frontend/src scripts server",
+    "biome:lint": "biome lint frontend/src scripts server",
     "prepare": "husky"
   },
   "dependencies": {

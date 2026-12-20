@@ -97,7 +97,9 @@ router.post('/login/account', async (req, res) => {
     }
 
     req.session.userId = user.id;
-    await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]);
+    await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [
+      user.id,
+    ]);
 
     res.send({
       status: 'ok',

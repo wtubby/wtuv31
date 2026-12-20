@@ -80,6 +80,7 @@ export function decodeOriginalName(rawName) {
   const raw = String(rawName ?? '');
   if (!raw) return 'unnamed';
   let name = raw;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 需按码点区间判定 latin1 乱码字节，控制字符范围是刻意写法
   if (/[\u0080-\u00ff]/.test(raw) && !/[^\u0000-\u00ff]/.test(raw)) {
     const decoded = Buffer.from(raw, 'latin1').toString('utf8');
     if (!decoded.includes('\ufffd')) {
@@ -128,7 +129,9 @@ export async function unlinkQuiet(filePath) {
 }
 
 export async function cleanupList(paths) {
-  await Promise.all(Array.from(new Set(paths.filter(Boolean))).map(unlinkQuiet));
+  await Promise.all(
+    Array.from(new Set(paths.filter(Boolean))).map(unlinkQuiet),
+  );
 }
 
 /** 模块权限：admin 全权，其余用户查 user_permissions(file) */
@@ -168,10 +171,13 @@ function fileSnapshot(row) {
 }
 
 function archiveSafeName(name) {
-  return String(name ?? '')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (
+    String(name ?? '')
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: 打包文件名需清洗 Windows 保留字符与 C0 控制字符，范围是刻意写法
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
 /** 将 multer 临时文件移动到最终物理路径（同盘 rename，跨盘回退 copy+unlink） */
@@ -222,15 +228,14 @@ async function runUploadMiddleware(req, res, settings) {
       }
       if (error?.code === 'LIMIT_FILE_SIZE') {
         reject(
-          bizError(
-            `单个文件大小不能超过 ${settings.maxSizeMb} MB`,
-            '413',
-            413,
-          ),
+          bizError(`单个文件大小不能超过 ${settings.maxSizeMb} MB`, '413', 413),
         );
         return;
       }
-      if (error?.code === 'LIMIT_FILE_COUNT' || error?.code === 'LIMIT_UNEXPECTED_FILE') {
+      if (
+        error?.code === 'LIMIT_FILE_COUNT' ||
+        error?.code === 'LIMIT_UNEXPECTED_FILE'
+      ) {
         reject(bizError('上传文件数量过多或字段不合法'));
         return;
       }
@@ -267,7 +272,9 @@ export const FILE_SELECT = `SELECT f.id, f.org_id, f.file_module, f.file_tag, f.
   LEFT JOIN sub_contracts sc ON sc.id = f.sub_contract_id`;
 
 async function fetchFileById(conn, id) {
-  const [rows] = await conn.query(`${FILE_SELECT} WHERE f.id = ? LIMIT 1`, [id]);
+  const [rows] = await conn.query(`${FILE_SELECT} WHERE f.id = ? LIMIT 1`, [
+    id,
+  ]);
   return rows[0] ?? null;
 }
 
@@ -391,10 +398,7 @@ router.get('/', async (req, res) => {
     const hasPaging =
       req.query.current !== undefined || req.query.pageSize !== undefined;
     if (hasPaging) {
-      const current = Math.max(
-        Number.parseInt(req.query.current, 10) || 1,
-        1,
-      );
+      const current = Math.max(Number.parseInt(req.query.current, 10) || 1, 1);
       const pageSize = Math.min(
         Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
         100,
@@ -507,7 +511,11 @@ router.post('/upload', async (req, res) => {
     }
 
     let fileTag = null;
-    if (body.file_tag !== undefined && body.file_tag !== null && String(body.file_tag).trim() !== '') {
+    if (
+      body.file_tag !== undefined &&
+      body.file_tag !== null &&
+      String(body.file_tag).trim() !== ''
+    ) {
       fileTag = String(body.file_tag).trim();
       const tag = await queryOne(
         'SELECT tag_key, tag_name, host_scope, is_active FROM file_tags WHERE tag_key = ? LIMIT 1',
@@ -528,7 +536,8 @@ router.post('/upload', async (req, res) => {
     const now = new Date();
     const yyyymm = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const dirSuffix =
-      String(mod.dir_suffix || 'other').replace(/[^a-zA-Z0-9_-]/g, '') || 'other';
+      String(mod.dir_suffix || 'other').replace(/[^a-zA-Z0-9_-]/g, '') ||
+      'other';
     const baseDirs = [`org_${main.org_id}`, `main_${mainContractId}`];
     if (subContractId !== null) {
       baseDirs.push(`sub_${subContractId}`);
@@ -545,7 +554,9 @@ router.post('/upload', async (req, res) => {
       if (Number(file.size) > settings.maxSizeBytes) {
         throw bizError(`单个文件大小不能超过 ${settings.maxSizeMb} MB`);
       }
-      const relPath = [...baseDirs, `${yyyymm}_${randomUUID()}.${ext}`].join('/');
+      const relPath = [...baseDirs, `${yyyymm}_${randomUUID()}.${ext}`].join(
+        '/',
+      );
       const absPath = resolvePhysicalPath(settings.uploadRoot, relPath);
       if (!absPath) throw bizError('文件存储路径不合法');
       await moveFile(file.path, absPath);
@@ -688,7 +699,9 @@ router.get('/archive', async (req, res) => {
       orgId: main.org_id,
       module: 'file',
       recordId: mainContractId,
-      recordLabel: String(main.contract_name || `contract_${mainContractId}`).slice(0, 200),
+      recordLabel: String(
+        main.contract_name || `contract_${mainContractId}`,
+      ).slice(0, 200),
       action: 'export',
       operator: req.currentUser,
       changes: {
@@ -703,7 +716,10 @@ router.get('/archive', async (req, res) => {
 
     res.status(200);
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', contentDisposition('attachment', zipName));
+    res.setHeader(
+      'Content-Disposition',
+      contentDisposition('attachment', zipName),
+    );
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Accel-Buffering', 'no');
 
@@ -722,17 +738,22 @@ router.get('/archive', async (req, res) => {
     for (const row of rows) {
       const absPath = resolvePhysicalPath(settings.uploadRoot, row.file_path);
       if (!absPath || !fs.existsSync(absPath)) {
-        console.warn('[files] archive skip missing physical file:', row.id, row.file_path);
+        console.warn(
+          '[files] archive skip missing physical file:',
+          row.id,
+          row.file_path,
+        );
         continue;
       }
       const hasTag = Boolean(row.file_tag && row.tag_name);
-      const sortNo = hasTag && row.tag_sort_no !== null && row.tag_sort_no !== undefined
-        ? Number(row.tag_sort_no)
-        : 99;
+      const sortNo =
+        hasTag && row.tag_sort_no !== null && row.tag_sort_no !== undefined
+          ? Number(row.tag_sort_no)
+          : 99;
       const folderBase = hasTag
         ? `${sortNo}_${archiveSafeName(row.tag_name)}`
         : '99_普通附件';
-      const folder = (archiveSafeName(folderBase) || '99_普通附件');
+      const folder = archiveSafeName(folderBase) || '99_普通附件';
       const rawName = archiveSafeName(row.orig_filename) || `file_${row.id}`;
       const dot = rawName.lastIndexOf('.');
       const baseName = dot > 0 ? rawName.slice(0, dot) : rawName;
@@ -752,7 +773,9 @@ router.get('/archive', async (req, res) => {
       });
       appended += 1;
     }
-    console.log(`[files] archive main=${mainContractId} sub=${subContractId ?? '-'} files=${appended}`);
+    console.log(
+      `[files] archive main=${mainContractId} sub=${subContractId ?? '-'} files=${appended}`,
+    );
     await archive.finalize();
   } catch (error) {
     if (error?.isBiz) {
@@ -773,7 +796,12 @@ router.get('/archive', async (req, res) => {
 });
 
 function charSafeZipBase(name) {
-  return String(name).replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 100) || 'archive';
+  return (
+    String(name)
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .trim()
+      .slice(0, 100) || 'archive'
+  );
 }
 
 async function loadVisibleFileOrFail(req, res, id, action) {
@@ -807,7 +835,10 @@ router.get('/:id/download', async (req, res) => {
     }
     res.status(200);
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', contentDisposition('attachment', row.orig_filename));
+    res.setHeader(
+      'Content-Disposition',
+      contentDisposition('attachment', row.orig_filename),
+    );
     res.setHeader('Content-Length', String(fs.statSync(absPath).size));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -850,7 +881,10 @@ router.get('/:id/preview', async (req, res) => {
     const ext = (row.file_type || extOf(row.orig_filename)).toLowerCase();
     res.status(200);
     res.setHeader('Content-Type', contentTypeOf(ext));
-    res.setHeader('Content-Disposition', contentDisposition('inline', row.orig_filename));
+    res.setHeader(
+      'Content-Disposition',
+      contentDisposition('inline', row.orig_filename),
+    );
     res.setHeader('Content-Length', String(fs.statSync(absPath).size));
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -893,7 +927,10 @@ router.patch('/:id', async (req, res) => {
     await assertFilePermission(req.currentUser, 'edit');
     conn = await pool.getConnection();
     await conn.beginTransaction();
-    const [rows] = await conn.query('SELECT * FROM files WHERE id = ? FOR UPDATE', [id]);
+    const [rows] = await conn.query(
+      'SELECT * FROM files WHERE id = ? FOR UPDATE',
+      [id],
+    );
     const existing = rows[0];
     if (!existing) {
       await conn.rollback();
@@ -915,7 +952,11 @@ router.patch('/:id', async (req, res) => {
 
     if (hasOwn(body, 'file_tag')) {
       let nextTag = null;
-      if (body.file_tag !== null && body.file_tag !== undefined && String(body.file_tag).trim() !== '') {
+      if (
+        body.file_tag !== null &&
+        body.file_tag !== undefined &&
+        String(body.file_tag).trim() !== ''
+      ) {
         nextTag = String(body.file_tag).trim();
         const [tagRows] = await conn.query(
           'SELECT tag_key, tag_name, host_scope, is_active FROM file_tags WHERE tag_key = ? LIMIT 1',
@@ -947,7 +988,11 @@ router.patch('/:id', async (req, res) => {
 
     if (hasOwn(body, 'remarks')) {
       let nextRemarks = null;
-      if (body.remarks !== null && body.remarks !== undefined && String(body.remarks).trim() !== '') {
+      if (
+        body.remarks !== null &&
+        body.remarks !== undefined &&
+        String(body.remarks).trim() !== ''
+      ) {
         nextRemarks = String(body.remarks).trim();
         if (nextRemarks.length > 500) {
           await conn.rollback();
@@ -1013,7 +1058,13 @@ router.delete('/:id', async (req, res) => {
   }
   const rawVersion = req.query.version ?? req.body?.version;
   const version = Number(rawVersion);
-  if (rawVersion === undefined || rawVersion === null || rawVersion === '' || !Number.isInteger(version) || version < 0) {
+  if (
+    rawVersion === undefined ||
+    rawVersion === null ||
+    rawVersion === '' ||
+    !Number.isInteger(version) ||
+    version < 0
+  ) {
     fail(res, '缺少版本号');
     return;
   }
@@ -1025,7 +1076,10 @@ router.delete('/:id', async (req, res) => {
     await assertFilePermission(req.currentUser, 'edit');
     conn = await pool.getConnection();
     await conn.beginTransaction();
-    const [rows] = await conn.query('SELECT * FROM files WHERE id = ? FOR UPDATE', [id]);
+    const [rows] = await conn.query(
+      'SELECT * FROM files WHERE id = ? FOR UPDATE',
+      [id],
+    );
     const existing = rows[0];
     if (!existing) {
       await conn.rollback();

@@ -2,15 +2,12 @@ import { Router } from 'express';
 import { query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import {
-  MAIN_ARCHIVE_FILE_MODULE_SQL,
-  MAIN_LOG_MODULES,
-  MAIN_LOG_MODULE_SQL,
-  SUB_ARCHIVE_FILE_MODULE_SQL,
-  SUB_LOG_MODULES,
-  SUB_LOG_MODULE_SQL,
   baseAmtSql,
   bondNearDueSql,
   isSettledSql,
+  MAIN_ARCHIVE_FILE_MODULE_SQL,
+  MAIN_LOG_MODULE_SQL,
+  MAIN_LOG_MODULES,
   mainBondsScopeSql,
   mainDocDownstreamSql,
   mainInvoicedAmtSql,
@@ -19,6 +16,9 @@ import {
   mainStatusSql,
   mainSubContractAmtSql,
   mainSubPaidAmtSql,
+  SUB_ARCHIVE_FILE_MODULE_SQL,
+  SUB_LOG_MODULE_SQL,
+  SUB_LOG_MODULES,
   sqlIn,
   subDocDownstreamSql,
   subInvoicedAmtSql,
@@ -129,14 +129,15 @@ async function buildMainSummary(contractId, req) {
   const row = rows[0];
   if (!row) return null;
 
-  const [receivePerm, outPerm, subPerm, bondPerm, filePerm] =
-    await Promise.all([
+  const [receivePerm, outPerm, subPerm, bondPerm, filePerm] = await Promise.all(
+    [
       getModulePermissions(user, 'receive'),
       getModulePermissions(user, 'out'),
       getModulePermissions(user, 'sub'),
       getModulePermissions(user, 'bond'),
       getModulePermissions(user, 'file'),
-    ]);
+    ],
+  );
 
   const baseAmt = Number(row.__base_amt) || 0;
   const receivedAmt = Number(row.__received_amt) || 0;
@@ -155,9 +156,7 @@ async function buildMainSummary(contractId, req) {
       received_amt: receivePerm.canView ? toAmount(row.__received_amt) : null,
       received_pct: receivePerm.canView ? toPct(receivedAmt, baseAmt) : null,
       applied_amt: receivePerm.canView ? toAmount(row.__applied_amt) : null,
-      inv_out_net_amt: outPerm.canView
-        ? toAmount(row.__inv_out_net_amt)
-        : null,
+      inv_out_net_amt: outPerm.canView ? toAmount(row.__inv_out_net_amt) : null,
       inv_out_pct: outPerm.canView ? toPct(invNet, baseAmt) : null,
       inv_out_diff_amt: outPerm.canView ? toAmount(baseAmt - invNet) : null,
       sub_contract_amt: subPerm.canView
@@ -174,9 +173,7 @@ async function buildMainSummary(contractId, req) {
     counts: {
       receipts: receivePerm.canView ? Number(row.__count_receipts) : null,
       invoice_out: outPerm.canView ? Number(row.__count_invoice_out) : null,
-      sub_contracts: subPerm.canView
-        ? Number(row.__count_sub_contracts)
-        : null,
+      sub_contracts: subPerm.canView ? Number(row.__count_sub_contracts) : null,
       bonds: bondPerm.canView ? Number(row.__count_bonds) : null,
       files: filePerm.canView ? Number(row.__count_files) : null,
       op_logs: Number(row.__count_op_logs),
@@ -241,9 +238,7 @@ async function buildSubSummary(contractId, req) {
       paid_amt: payPerm.canView ? toAmount(row.__paid_amt) : null,
       paid_pct: payPerm.canView ? toPct(paidAmt, baseAmt) : null,
       applied_amt: payPerm.canView ? toAmount(row.__applied_amt) : null,
-      inv_in_net_amt: inPerm.canView
-        ? toAmount(row.__inv_in_net_amt)
-        : null,
+      inv_in_net_amt: inPerm.canView ? toAmount(row.__inv_in_net_amt) : null,
       inv_in_pct: inPerm.canView ? toPct(invNet, baseAmt) : null,
       inv_in_diff_amt: inPerm.canView ? toAmount(baseAmt - invNet) : null,
       bonds_in_force_count: bondPerm.canView
@@ -387,7 +382,10 @@ function createContractDetailRouter({
           data: Object.fromEntries(entries),
         });
       } catch (error) {
-        console.error(`[${moduleKey}-detail] relation-counts ${id} failed:`, error);
+        console.error(
+          `[${moduleKey}-detail] relation-counts ${id} failed:`,
+          error,
+        );
         res.send({
           success: false,
           data: null,

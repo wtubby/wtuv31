@@ -2,15 +2,15 @@ import 'dotenv/config';
 import express from 'express';
 import session from 'express-session';
 import { pool } from './db.mjs';
-import appSettingsRouter from './routes/appSettings.mjs';
 import accountRouter from './routes/account.mjs';
+import appSettingsRouter from './routes/appSettings.mjs';
 import authRouter from './routes/auth.mjs';
 import bankAccountsRouter from './routes/bankAccounts.mjs';
+import { registerBusinessRoutes } from './routes/business.mjs';
 import {
   paymentDetailRouter,
   receiptDetailRouter,
 } from './routes/cashDetail.mjs';
-import { registerBusinessRoutes } from './routes/business.mjs';
 import {
   mainContractDetailRouter,
   subContractDetailRouter,
@@ -54,7 +54,9 @@ app.get('/api/health', async (_req, res) => {
       'SELECT COUNT(*) AS tables FROM information_schema.tables WHERE table_schema = ?',
       [process.env.DB_NAME],
     );
-    const [[{ users }]] = await pool.query('SELECT COUNT(*) AS users FROM users');
+    const [[{ users }]] = await pool.query(
+      'SELECT COUNT(*) AS users FROM users',
+    );
     res.send({
       success: true,
       data: {

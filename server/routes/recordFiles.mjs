@@ -22,8 +22,8 @@ import {
   contentTypeOf,
   decodeOriginalName,
   extOf,
-  fail,
   FILE_SELECT,
+  fail,
   mapFileRow,
   moveFile,
   parseId,
@@ -77,11 +77,7 @@ async function runUploadMiddleware(req, res, settings) {
       }
       if (error?.code === 'LIMIT_FILE_SIZE') {
         reject(
-          bizError(
-            `单个文件大小不能超过 ${settings.maxSizeMb} MB`,
-            '413',
-            413,
-          ),
+          bizError(`单个文件大小不能超过 ${settings.maxSizeMb} MB`, '413', 413),
         );
         return;
       }
@@ -113,9 +109,10 @@ function collectUploadedFiles(req) {
 
 async function fetchFileRow(executor, id) {
   if (executor) {
-    const [rows] = await executor.query(`${FILE_SELECT} WHERE f.id = ? LIMIT 1`, [
-      id,
-    ]);
+    const [rows] = await executor.query(
+      `${FILE_SELECT} WHERE f.id = ? LIMIT 1`,
+      [id],
+    );
     return rows[0] ?? null;
   }
   return queryOne(`${FILE_SELECT} WHERE f.id = ? LIMIT 1`, [id]);
@@ -239,7 +236,11 @@ router.post('/upload', async (req, res) => {
     assertFileScope(req.currentUser, host.orgId);
 
     let remarks = null;
-    if (body.remarks !== undefined && body.remarks !== null && String(body.remarks).trim() !== '') {
+    if (
+      body.remarks !== undefined &&
+      body.remarks !== null &&
+      String(body.remarks).trim() !== ''
+    ) {
       remarks = String(body.remarks).trim();
       if (remarks.length > 500) {
         throw bizError('备注不能超过 500 个字符');
@@ -275,7 +276,9 @@ router.post('/upload', async (req, res) => {
       if (Number(file.size) > settings.maxSizeBytes) {
         throw bizError(`单个文件大小不能超过 ${settings.maxSizeMb} MB`);
       }
-      const relPath = [...baseDirs, `${yyyymm}_${randomUUID()}.${ext}`].join('/');
+      const relPath = [...baseDirs, `${yyyymm}_${randomUUID()}.${ext}`].join(
+        '/',
+      );
       const absPath = resolvePhysicalPath(settings.uploadRoot, relPath);
       if (!absPath) {
         throw bizError('文件存储路径不合法');
@@ -413,7 +416,11 @@ router.patch('/:id', async (req, res) => {
 
     if (hasOwn(body, 'file_tag')) {
       let nextTag = null;
-      if (body.file_tag !== null && body.file_tag !== undefined && String(body.file_tag).trim() !== '') {
+      if (
+        body.file_tag !== null &&
+        body.file_tag !== undefined &&
+        String(body.file_tag).trim() !== ''
+      ) {
         nextTag = String(body.file_tag).trim();
         const [tagRows] = await conn.query(
           'SELECT tag_key, tag_name, host_scope, is_active FROM file_tags WHERE tag_key = ? LIMIT 1',
@@ -445,7 +452,11 @@ router.patch('/:id', async (req, res) => {
 
     if (hasOwn(body, 'remarks')) {
       let nextRemarks = null;
-      if (body.remarks !== null && body.remarks !== undefined && String(body.remarks).trim() !== '') {
+      if (
+        body.remarks !== null &&
+        body.remarks !== undefined &&
+        String(body.remarks).trim() !== ''
+      ) {
         nextRemarks = String(body.remarks).trim();
         if (nextRemarks.length > 500) {
           await conn.rollback();
@@ -600,7 +611,11 @@ router.delete('/:id', async (req, res) => {
     if (absPath) {
       fs.promises.unlink(absPath).catch((error) => {
         if (error?.code !== 'ENOENT') {
-          console.warn('[record-files] 清理物理文件失败:', absPath, error.message);
+          console.warn(
+            '[record-files] 清理物理文件失败:',
+            absPath,
+            error.message,
+          );
         }
       });
     }
@@ -618,11 +633,7 @@ async function sendRecordFile(req, res, id, download) {
     fail(res, '文件ID无效', '400', 400);
     return;
   }
-  const { file } = await loadRecordFile(
-    req.currentUser,
-    fileId,
-    'view',
-  );
+  const { file } = await loadRecordFile(req.currentUser, fileId, 'view');
   const settings = await loadUploadSettings();
   const absPath = resolvePhysicalPath(settings.uploadRoot, file.file_path);
   if (!absPath || !fs.existsSync(absPath)) {
@@ -640,10 +651,7 @@ async function sendRecordFile(req, res, id, download) {
     contentDisposition(download ? 'attachment' : 'inline', file.orig_filename),
   );
   res.setHeader('Content-Length', String(fs.statSync(absPath).size));
-  res.setHeader(
-    'Cache-Control',
-    download ? 'no-store' : 'private, no-store',
-  );
+  res.setHeader('Cache-Control', download ? 'no-store' : 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const stream = fs.createReadStream(absPath);
   stream.on('error', (error) => {

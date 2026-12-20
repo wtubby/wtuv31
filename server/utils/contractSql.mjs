@@ -10,9 +10,7 @@ export function sqlIn(list) {
 
 /** 生成 IN 字面量：仅用于代码内常量，不接收用户输入 */
 function sqlLiteralIn(list) {
-  return list
-    .map((item) => `'${String(item).replace(/'/g, "''")}'`)
-    .join(', ');
+  return list.map((item) => `'${String(item).replace(/'/g, "''")}'`).join(', ');
 }
 
 /** 总包收款实际到账合计（仅 status = 'received'） */

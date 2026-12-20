@@ -3,10 +3,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
-import {
-  RECORD_BIZ_CONFIG,
-  resolveAttachmentHost,
-} from './attachmentHost.mjs';
+import { RECORD_BIZ_CONFIG, resolveAttachmentHost } from './attachmentHost.mjs';
 import { loadUploadSettings } from './fileSettings.mjs';
 import {
   buildChanges,
@@ -49,8 +46,7 @@ function normalizeFieldValue(field, raw) {
       if (field.required) return { error: `请选择${field.label}` };
       return { value: null };
     }
-    const truthy =
-      raw === true || raw === 1 || raw === '1' || raw === 'true';
+    const truthy = raw === true || raw === 1 || raw === '1' || raw === 'true';
     return { value: truthy ? 1 : 0 };
   }
 
@@ -365,9 +361,7 @@ function resolveOrderBy(config, query) {
 
 async function fetchRowById(conn, config, id) {
   const { selectSql } = buildQueryParts(config);
-  const [rows] = await conn.query(`${selectSql} WHERE t.id = ? LIMIT 1`, [
-    id,
-  ]);
+  const [rows] = await conn.query(`${selectSql} WHERE t.id = ? LIMIT 1`, [id]);
   return applyComputedFields(config, rows[0] ?? null);
 }
 
@@ -418,22 +412,19 @@ export function createCrudRouter(config) {
   /** 列表 GET / */
   router.get('/', async (req, res) => {
     try {
-      const current = Math.max(
-        Number.parseInt(req.query.current, 10) || 1,
-        1,
-      );
+      const current = Math.max(Number.parseInt(req.query.current, 10) || 1, 1);
       const pageSize = Math.min(
         Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
         100,
       );
-      const keyword = req.query.keyword
-        ? String(req.query.keyword).trim()
-        : '';
+      const keyword = req.query.keyword ? String(req.query.keyword).trim() : '';
 
       const where = [];
       const params = [];
       if (keyword && config.keywordColumns?.length) {
-        where.push(`(${config.keywordColumns.map((c) => `${c} LIKE ?`).join(' OR ')})`);
+        where.push(
+          `(${config.keywordColumns.map((c) => `${c} LIKE ?`).join(' OR ')})`,
+        );
         const kw = `%${keyword}%`;
         for (let i = 0; i < config.keywordColumns.length; i += 1) {
           params.push(kw);
@@ -717,7 +708,10 @@ export function createCrudRouter(config) {
         if (field.derived && !field.derived.overridable) continue;
         if (!hasOwn(body, field.name)) continue;
         if (field.immutable) {
-          if (String(body[field.name] ?? '') !== String(existing[field.name] ?? '')) {
+          if (
+            String(body[field.name] ?? '') !==
+            String(existing[field.name] ?? '')
+          ) {
             await conn.rollback();
             fail(res, `${field.label}不允许修改`);
             return;
@@ -826,9 +820,7 @@ export function createCrudRouter(config) {
           targetValue = derivedRows[0].v;
         }
         merged[field.name] = targetValue;
-        if (
-          String(existing[field.name] ?? '') !== String(targetValue ?? '')
-        ) {
+        if (String(existing[field.name] ?? '') !== String(targetValue ?? '')) {
           updates.push(`\`${field.name}\` = ?`);
           params.push(targetValue);
           changes[field.name] = {
@@ -843,12 +835,10 @@ export function createCrudRouter(config) {
         if (typeof computed.derive !== 'function') continue;
         const nextValue = computed.derive({ ...existing, ...merged });
         merged[computed.name] = nextValue;
-        const computedField =
-          (config.fields ?? []).find((field) => field.name === computed.name) ??
-          { type: 'enum' };
-        if (
-          isChanged(computedField, existing[computed.name], nextValue)
-        ) {
+        const computedField = (config.fields ?? []).find(
+          (field) => field.name === computed.name,
+        ) ?? { type: 'enum' };
+        if (isChanged(computedField, existing[computed.name], nextValue)) {
           updates.push(`\`${computed.name}\` = ?`);
           params.push(nextValue);
           changes[computed.name] = {

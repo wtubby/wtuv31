@@ -1,11 +1,12 @@
 import { query } from '../db.mjs';
-import {
-  getModulePermissions,
-  MODULE_LABELS,
-} from './permissions.mjs';
+import { getModulePermissions, MODULE_LABELS } from './permissions.mjs';
 
 /** 业务错误（与 files.mjs 的 bizError 结构保持一致） */
-export function attachmentError(errorMessage, errorCode = '400', httpStatus = 200) {
+export function attachmentError(
+  errorMessage,
+  errorCode = '400',
+  httpStatus = 200,
+) {
   const error = new Error(errorMessage);
   error.isBiz = true;
   error.errorCode = errorCode;

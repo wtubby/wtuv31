@@ -1,4 +1,3 @@
-import { createCrudRouter } from '../utils/crud.mjs';
 import {
   bondSummarySql,
   mainBondsScopeSql,
@@ -13,6 +12,7 @@ import {
   subPaidAmtSql,
   subStatusSql,
 } from '../utils/contractSql.mjs';
+import { createCrudRouter } from '../utils/crud.mjs';
 
 /** 通用外键引用定义 */
 const ORG_REF = {
@@ -236,7 +236,8 @@ async function validateSubContract({ mode, existing, values, conn }) {
   );
   if (Number(rows[0]?.locked) === 1) {
     return {
-      error: '该分包合同已有付款、进项票、担保或附件记录，不允许变更所属总包合同',
+      error:
+        '该分包合同已有付款、进项票、担保或附件记录，不允许变更所属总包合同',
       errorCode: 'MAIN_CONTRACT_LOCKED',
     };
   }
@@ -459,7 +460,12 @@ const CONFIGS = [
     labelField: 'payer_name',
     labelFn: receiptLogLabel,
     orgField: 'org_id',
-    keywordColumns: ['t.payer_name', 'o.name', 't.acct_name', 'mc.contract_name'],
+    keywordColumns: [
+      't.payer_name',
+      'o.name',
+      't.acct_name',
+      'mc.contract_name',
+    ],
     orderBy: 't.id DESC',
     joins: [
       {
@@ -532,7 +538,12 @@ const CONFIGS = [
         computed: true,
         enumValues: ['applied', 'received'],
       },
-      { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
+      {
+        name: 'acct_name',
+        label: '收款账户名',
+        type: 'string',
+        maxLength: 200,
+      },
       { name: 'acct_no', label: '收款账号', type: 'string', maxLength: 30 },
       { name: 'acct_bank', label: '开户银行', type: 'string', maxLength: 200 },
       { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
@@ -628,7 +639,12 @@ const CONFIGS = [
           overridable: true,
         },
       },
-      { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
+      {
+        name: 'acct_name',
+        label: '收款账户名',
+        type: 'string',
+        maxLength: 200,
+      },
       { name: 'acct_no', label: '收款账号', type: 'string', maxLength: 30 },
       { name: 'acct_bank', label: '开户银行', type: 'string', maxLength: 200 },
       { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
@@ -835,7 +851,10 @@ const CONFIGS = [
       }
       if (direction === 'downstream') {
         return {
-          clauses: ['t.main_contract_id IS NULL', 't.sub_contract_id IS NOT NULL'],
+          clauses: [
+            't.main_contract_id IS NULL',
+            't.sub_contract_id IS NOT NULL',
+          ],
         };
       }
       return null;
@@ -921,13 +940,7 @@ const CONFIGS = [
         label: '状态',
         type: 'enum',
         default: 'pending',
-        enumValues: [
-          'pending',
-          'in_force',
-          'refunded',
-          'expired',
-          'replaced',
-        ],
+        enumValues: ['pending', 'in_force', 'refunded', 'expired', 'replaced'],
       },
       {
         name: 'payee_acct_name',
@@ -935,7 +948,12 @@ const CONFIGS = [
         type: 'string',
         maxLength: 200,
       },
-      { name: 'payee_acct_no', label: '收款方账号', type: 'string', maxLength: 30 },
+      {
+        name: 'payee_acct_no',
+        label: '收款方账号',
+        type: 'string',
+        maxLength: 30,
+      },
       {
         name: 'payee_acct_bank',
         label: '收款方开户银行',
@@ -949,7 +967,12 @@ const CONFIGS = [
         type: 'string',
         maxLength: 200,
       },
-      { name: 'payer_acct_no', label: '缴纳方账号', type: 'string', maxLength: 30 },
+      {
+        name: 'payer_acct_no',
+        label: '缴纳方账号',
+        type: 'string',
+        maxLength: 30,
+      },
       {
         name: 'payer_acct_bank',
         label: '缴纳方开户银行',
@@ -987,7 +1010,13 @@ const CONFIGS = [
       { key: 'uk_company_credit', message: '统一社会信用代码已存在' },
     ],
     fields: [
-      { name: 'name', label: '公司名称', type: 'string', required: true, maxLength: 200 },
+      {
+        name: 'name',
+        label: '公司名称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
       {
         name: 'credit_code',
         label: '统一社会信用代码/证件号',
@@ -995,7 +1024,12 @@ const CONFIGS = [
         required: true,
         maxLength: 30,
       },
-      { name: 'legal_person', label: '法定代表人', type: 'string', maxLength: 50 },
+      {
+        name: 'legal_person',
+        label: '法定代表人',
+        type: 'string',
+        maxLength: 50,
+      },
       { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
       { name: 'establish_date', label: '成立时间', type: 'date' },
       { name: 'address', label: '地址', type: 'string', maxLength: 500 },
@@ -1018,8 +1052,20 @@ const CONFIGS = [
       { key: 'uk_orgs_credit', message: '统一社会信用代码已存在' },
     ],
     fields: [
-      { name: 'code', label: '组织编码', type: 'string', required: true, maxLength: 50 },
-      { name: 'name', label: '组织全称', type: 'string', required: true, maxLength: 200 },
+      {
+        name: 'code',
+        label: '组织编码',
+        type: 'string',
+        required: true,
+        maxLength: 50,
+      },
+      {
+        name: 'name',
+        label: '组织全称',
+        type: 'string',
+        required: true,
+        maxLength: 200,
+      },
       { name: 'short_name', label: '简称', type: 'string', maxLength: 50 },
       {
         name: 'credit_code',
@@ -1028,7 +1074,12 @@ const CONFIGS = [
         required: true,
         maxLength: 30,
       },
-      { name: 'legal_person', label: '法定代表人', type: 'string', maxLength: 50 },
+      {
+        name: 'legal_person',
+        label: '法定代表人',
+        type: 'string',
+        maxLength: 50,
+      },
       { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
       { name: 'establish_date', label: '成立时间', type: 'date' },
       { name: 'address', label: '地址', type: 'string', maxLength: 500 },
@@ -1046,9 +1097,7 @@ const CONFIGS = [
     labelField: 'setting_key',
     keywordColumns: ['t.setting_key', 't.label'],
     orderBy: 't.sort_order ASC, t.id ASC',
-    uniqueRules: [
-      { key: 'uk_sys_settings_key', message: '设置键已存在' },
-    ],
+    uniqueRules: [{ key: 'uk_sys_settings_key', message: '设置键已存在' }],
     fields: [
       {
         name: 'setting_key',
@@ -1152,8 +1201,20 @@ const CONFIGS = [
         required: true,
         maxLength: 255,
       },
-      { name: 'size', label: '文件大小(字节)', type: 'int', default: 0, min: 0 },
-      { name: 'file_type', label: '文件类型', type: 'string', default: '', maxLength: 50 },
+      {
+        name: 'size',
+        label: '文件大小(字节)',
+        type: 'int',
+        default: 0,
+        min: 0,
+      },
+      {
+        name: 'file_type',
+        label: '文件类型',
+        type: 'string',
+        default: '',
+        maxLength: 50,
+      },
       {
         name: 'file_path',
         label: '文件存储路径',

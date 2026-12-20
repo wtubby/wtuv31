@@ -40,7 +40,10 @@ function bizError(errorMessage, errorCode = '400') {
 }
 
 function extOf(filename) {
-  return path.extname(String(filename ?? '')).toLowerCase().slice(1);
+  return path
+    .extname(String(filename ?? ''))
+    .toLowerCase()
+    .slice(1);
 }
 
 /** 解析物理文件绝对路径，禁止越出上传根目录 */

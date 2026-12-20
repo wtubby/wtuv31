@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
-import { visibleOrgId } from '../utils/permissions.mjs';
 import { bondSummarySql } from '../utils/contractSql.mjs';
+import { visibleOrgId } from '../utils/permissions.mjs';
 
 const router = Router();
 
@@ -10,13 +10,12 @@ router.use(requireAuth);
 
 /** 各模块表单/筛选用的下拉选项 */
 const OPTION_SQL = {
-  orgs: "SELECT id AS value, name AS label FROM orgs WHERE is_active = 1 ORDER BY id ASC",
+  orgs: 'SELECT id AS value, name AS label FROM orgs WHERE is_active = 1 ORDER BY id ASC',
   companies:
-    "SELECT id AS value, name AS label FROM company WHERE is_active = 1 ORDER BY id ASC",
+    'SELECT id AS value, name AS label FROM company WHERE is_active = 1 ORDER BY id ASC',
   'main-contracts':
-    "SELECT mc.id AS value, mc.contract_name AS label, COALESCE(o.name, mc.org_name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC",
-  'sub-contracts':
-    `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(o.name, sc.org_name) AS org_name, COALESCE(c.name, sc.vendor_name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
+    'SELECT mc.id AS value, mc.contract_name AS label, COALESCE(o.name, mc.org_name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC',
+  'sub-contracts': `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(o.name, sc.org_name) AS org_name, COALESCE(c.name, sc.vendor_name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
   'file-modules':
     'SELECT file_module AS value, description AS label, host_scope FROM file_modules ORDER BY file_module ASC',
   'file-tags':

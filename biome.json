@@ -5,6 +5,7 @@
     "includes": [
       "frontend/src/**/*",
       "scripts/**/*",
+      "server/**/*",
       "!**/dist",
       "!**/node_modules",
       "!**/package-lock.json",

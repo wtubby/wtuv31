@@ -88,10 +88,7 @@ export function buildChanges(
   const ignored = new Set(ignoreFields ?? OP_LOG_IGNORE_FIELDS);
   const beforeObj = before ?? {};
   const afterObj = after ?? {};
-  const keys = new Set([
-    ...Object.keys(beforeObj),
-    ...Object.keys(afterObj),
-  ]);
+  const keys = new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)]);
   const result = {};
   for (const key of keys) {
     if (ignored.has(key)) continue;

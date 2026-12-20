@@ -10,16 +10,18 @@ router.use(requireAuth, requireAdmin);
 /** 操作日志列表 GET /api/logs */
 router.get('/', async (req, res) => {
   try {
-    const current = Math.max(
-      Number.parseInt(req.query.current, 10) || 1,
-      1,
-    );
+    const current = Math.max(Number.parseInt(req.query.current, 10) || 1, 1);
     const pageSize = Math.min(
       Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1),
       100,
     );
-    const { module, action, keyword, start_date: startDate, end_date: endDate } =
-      req.query;
+    const {
+      module,
+      action,
+      keyword,
+      start_date: startDate,
+      end_date: endDate,
+    } = req.query;
 
     const where = [];
     const params = [];
