@@ -42,6 +42,7 @@ import {
   RECEIPT_STATUS,
 } from '@/constants/enums';
 import { LOG_FIELDS } from '@/constants/logFields';
+import { formatCurrency, formatCurrencyOrDash } from '@/utils/format';
 
 export type CashVariant = 'receipt' | 'payment';
 
@@ -75,7 +76,8 @@ export interface CashRecordDetail {
   rec_amt?: string | number | null;
   pay_amt?: string | number | null;
   payer_name?: string | null;
-  payee_name?: string | null;
+  /** 收款方：收款=合同承包单位派生的 org_name；付款=合同分包单位派生的 vendor_name */
+  vendor_name?: string | null;
   status: string;
   acct_name?: string | null;
   acct_no?: string | null;
@@ -96,6 +98,7 @@ export interface CashRecordDetailDrawerProps {
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;
+  canEdit?: boolean;
   /** 在「收款记录 / 付款记录」中切换查看同一合同下的其它记录 */
   onSelectRecord?: (record: CashRecordDetail) => void;
 }
@@ -180,12 +183,19 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     leftPartyOf: (contract, record) =>
       contract?.client_name || record.payer_name || '',
     rightPartyOf: (contract, record) =>
-      contract?.org_name || record.payee_name || '',
+      contract?.org_name || record.org_name || '',
     deleteTitle: '确定删除该收款记录吗？',
     moduleKey: 'receive',
     logFieldLabels: LOG_FIELDS.receive.fields,
-    // 收款详情：金额块右侧只展示收款账户三项与备注
-    topFields: ['acct_name', 'acct_no', 'acct_bank', 'remarks'],
+    // 收款详情：金额块右侧展示实际收付双方、收款账户三项与备注
+    topFields: [
+      'payer',
+      'payee',
+      'acct_name',
+      'acct_no',
+      'acct_bank',
+      'remarks',
+    ],
   },
   payment: {
     title: '付款详情',
@@ -211,11 +221,19 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     leftPartyOf: (contract, record) =>
       contract?.org_name || record.org_name || '',
     rightPartyOf: (contract, record) =>
-      contract?.vendor_name || record.payee_name || '',
+      contract?.vendor_name || record.vendor_name || '',
     deleteTitle: '确定删除该付款记录吗？',
     moduleKey: 'pay',
     logFieldLabels: LOG_FIELDS.pay.fields,
-    topFields: ['acct_name', 'acct_no', 'acct_bank', 'remarks'],
+    // 付款详情：金额块右侧展示实际收付双方、收款账户三项与备注
+    topFields: [
+      'payer',
+      'payee',
+      'acct_name',
+      'acct_no',
+      'acct_bank',
+      'remarks',
+    ],
     mainContractCard: {
       totalKey: 'total_received',
       totalLabel: '累计收款',
@@ -224,25 +242,6 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     },
   },
 };
-
-const AMOUNT_FORMATTER = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function formatCurrency(value: unknown): string {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '¥ 0.00';
-  const absText = AMOUNT_FORMATTER.format(Math.abs(num));
-  return num < 0 ? `¥ -${absText}` : `¥ ${absText}`;
-}
-
-function formatCurrencyOrDash(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '-';
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '-';
-  return formatCurrency(num);
-}
 
 interface RatioBasis {
   amount: number;
@@ -412,6 +411,7 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
   onClose,
   onEdit,
   onDelete,
+  canEdit = true,
   onSelectRecord,
 }) => {
   const config = VARIANT_CONFIG[variant];
@@ -560,9 +560,12 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
     : '-';
 
   const topItems: DescriptionsProps['items'] = displayData
-    ? config.topFields.map((key) => {
-        const map: Record<TopFieldKey, { label: string; children: ReactNode }> =
-          {
+    ? config.topFields
+        .map((key) => {
+          const map: Record<
+            TopFieldKey,
+            { label: string; children: ReactNode }
+          > = {
             contract: {
               label: config.contractFieldLabel,
               children: contractName || '-',
@@ -581,7 +584,7 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
             },
             payee: {
               label: '收款方',
-              children: displayData.payee_name || '-',
+              children: rightPartyName || '-',
             },
             account: {
               label: '收款账户',
@@ -604,8 +607,19 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
               children: <RemarkValue value={displayData.remarks} />,
             },
           };
-        return { key, ...map[key] };
-      })
+          return { key, ...map[key] };
+        })
+        .filter((item) => {
+          // 账户户名即收款方（合同对方派生、默认一致）：与收款方重复时不再单列
+          if (
+            item.key === 'acct_name' &&
+            displayData.acct_name &&
+            displayData.acct_name === rightPartyName
+          ) {
+            return false;
+          }
+          return true;
+        })
     : [];
 
   const historyColumns: TableProps<CashRecordDetail>['columns'] = [
@@ -736,6 +750,7 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
               <RecordFilesField
                 biz={variant === 'receipt' ? 'receive' : 'pay'}
                 recordId={displayData.id}
+                readOnly={!canEdit}
               />
             </Card>
           ),

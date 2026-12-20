@@ -53,6 +53,7 @@ export interface BondDetailDrawerProps {
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;
+  canEdit?: boolean;
 }
 
 /** 担保详情抽屉：基本信息 + 底部编辑/删除操作 */
@@ -62,6 +63,7 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
   onClose,
   onEdit,
   onDelete,
+  canEdit = true,
 }) => (
   <DetailDrawer<BondDetailRecord>
     open={open}
@@ -203,7 +205,11 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
     ]}
   >
     <Card size="small">
-      <RecordFilesField biz="bond" recordId={record?.id ?? null} />
+      <RecordFilesField
+        biz="bond"
+        recordId={record?.id ?? null}
+        readOnly={!canEdit}
+      />
     </Card>
   </DetailDrawer>
 );

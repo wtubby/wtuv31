@@ -8,6 +8,7 @@ export type PaymentDetailRecord = CashRecordDetail;
 export interface PaymentDetailDrawerProps {
   open: boolean;
   record: PaymentDetailRecord | null;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;

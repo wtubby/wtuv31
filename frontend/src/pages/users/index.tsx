@@ -1,6 +1,7 @@
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
 import {
+  Alert,
   App,
   Button,
   Flex,
@@ -51,6 +52,7 @@ const UsersPage: FC = () => {
   const [rows, setRows] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserItem | null>(null);
   const [permissionUser, setPermissionUser] = useState<UserItem | null>(null);
@@ -69,6 +71,7 @@ const UsersPage: FC = () => {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(false);
     queryUsers(params)
       .then((res) => {
         if (cancelled) return;
@@ -76,9 +79,7 @@ const UsersPage: FC = () => {
         setTotal(res.total ?? 0);
       })
       .catch(() => {
-        if (cancelled) return;
-        setRows([]);
-        setTotal(0);
+        if (!cancelled) setLoadError(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -304,6 +305,22 @@ const UsersPage: FC = () => {
           style={{ width: 220 }}
         />
       </Flex>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={
+            rows.length > 0
+              ? '用户列表加载失败，当前展示上次成功加载的数据'
+              : '用户列表加载失败，请重试'
+          }
+          action={
+            <Button size="small" loading={loading} onClick={reload}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
       <Table<UserItem>
         rowKey="id"
         loading={loading}

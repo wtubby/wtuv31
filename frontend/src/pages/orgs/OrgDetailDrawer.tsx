@@ -33,6 +33,8 @@ export interface OrgDetailDrawerProps {
   accountRefreshToken?: number;
   /** 账号新增/编辑/删除/设为默认后回调 */
   onAccountsChanged?: () => void;
+  /** 是否允许维护银行账号，默认 true */
+  canEdit?: boolean;
 }
 
 /** 组织详情抽屉：基本信息 + 银行账号（直接内嵌管理）+ 底部编辑/删除 */
@@ -44,6 +46,7 @@ const OrgDetailDrawer: FC<OrgDetailDrawerProps> = ({
   onDelete,
   accountRefreshToken,
   onAccountsChanged,
+  canEdit = true,
 }) => (
   <DetailDrawer<OrgDetailRecord>
     open={open}
@@ -135,6 +138,7 @@ const OrgDetailDrawer: FC<OrgDetailDrawerProps> = ({
           owner={record}
           refreshToken={accountRefreshToken}
           onChanged={onAccountsChanged}
+          readOnly={!canEdit}
         />
       </Flex>
     ) : null}

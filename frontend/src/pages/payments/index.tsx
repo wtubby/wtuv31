@@ -1,4 +1,5 @@
 import {
+  FileProtectOutlined,
   InfoCircleOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
@@ -15,13 +16,19 @@ import type {
 } from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
-  BOND_STATUS,
-  BOND_TYPE,
   enumColor,
   enumText,
   PAYMENT_STATUS,
   PAYMENT_STATUS_OPTIONS,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
+import {
+  bondItemText,
+  bondVisual,
+  isBondActive,
+  parseBondSummary,
+} from '@/utils/bond';
+import { formatAmount } from '@/utils/format';
 import PaymentDetailDrawer from './PaymentDetailDrawer';
 
 interface PaymentRow {
@@ -33,7 +40,8 @@ interface PaymentRow {
   apply_date?: string | null;
   pay_amt: string;
   payer_name: string;
-  payee_name: string;
+  /** 收款方：由关联分包合同的分包单位派生 */
+  vendor_name?: string | null;
   acct_name?: string | null;
   acct_no?: string | null;
   acct_bank?: string | null;
@@ -46,23 +54,10 @@ interface PaymentRow {
 const BOND_ICONS: Record<string, ReactNode> = {
   performance: <SafetyCertificateOutlined />,
   migrant_worker: <TeamOutlined />,
+  other: <FileProtectOutlined />,
 };
 
-/** 解析 bond_summary（type:status,...），口径与分包列表一致（按类型取最新一条） */
-function parseBondSummary(
-  summary?: unknown,
-): { type: string; status: string }[] {
-  return String(summary ?? '')
-    .split(',')
-    .filter(Boolean)
-    .map((pair) => {
-      const [type, status = ''] = pair.split(':');
-      return { type, status };
-    })
-    .filter((item) => Boolean(item.type) && Boolean(BOND_ICONS[item.type]));
-}
-
-/** 分包合同选择框右侧的担保状态图标：绿=担保中、红=已过期、灰=其它状态或未登记 */
+/** 分包合同选择框右侧的担保状态图标：绿=担保中、橙=临期、红=已过期、灰=其它状态或未登记 */
 function BondStatusSuffix({ summary }: { summary?: unknown }) {
   const { token } = theme.useToken();
   const items = parseBondSummary(summary);
@@ -79,20 +74,20 @@ function BondStatusSuffix({ summary }: { summary?: unknown }) {
   }
   return (
     <Flex align="center" gap={6}>
-      {items.map(({ type, status }) => {
+      {items.map((item) => {
+        const visual = bondVisual(item);
         const color =
-          status === 'in_force'
+          visual === 'active'
             ? token.colorSuccess
-            : status === 'expired'
-              ? token.colorError
-              : token.colorTextDisabled;
+            : visual === 'near_due'
+              ? token.colorWarning
+              : visual === 'expired'
+                ? token.colorError
+                : token.colorTextDisabled;
         return (
-          <Tooltip
-            key={type}
-            title={`${enumText(BOND_TYPE, type, type)} · ${enumText(BOND_STATUS, status, status || '-')}`}
-          >
+          <Tooltip key={item.type} title={bondItemText(item)}>
             <span style={{ display: 'inline-flex', color, fontSize: 16 }}>
-              {BOND_ICONS[type]}
+              {BOND_ICONS[item.type] ?? <FileProtectOutlined />}
             </span>
           </Tooltip>
         );
@@ -101,7 +96,12 @@ function BondStatusSuffix({ summary }: { summary?: unknown }) {
   );
 }
 
-/** 选择分包合同后的担保状态提示：不在担保中仅警告、不阻止保存 */
+/**
+ * 选择分包合同后的担保提示：
+ * - 未登记任何担保 → 提示
+ * - 存在非有效担保（过期/已退还/待登记/已替换）→ 逐项列出，仅警告不阻止保存
+ * - 全部有效但存在临期（45 天内到期）→ 提示续保
+ */
 function noticeBondStatus(option: CrudOption | null) {
   if (!option) {
     return null;
@@ -113,16 +113,23 @@ function noticeBondStatus(option: CrudOption | null) {
       content: '所选分包合同未登记担保约定，请知悉',
     };
   }
-  if (items.every((item) => item.status !== 'in_force')) {
-    const detail = items
-      .map(
-        (item) =>
-          `${enumText(BOND_TYPE, item.type, item.type)}：${enumText(BOND_STATUS, item.status, item.status || '-')}`,
-      )
-      .join('、');
+  const problems: string[] = [];
+  const abnormal = items.filter((item) => !isBondActive(item));
+  if (abnormal.length > 0) {
+    problems.push(
+      `非有效担保：${abnormal.map((item) => bondItemText(item)).join('、')}`,
+    );
+  }
+  const nearDue = items.filter((item) => bondVisual(item) === 'near_due');
+  if (nearDue.length > 0) {
+    problems.push(
+      `即将到期：${nearDue.map((item) => bondItemText(item)).join('、')}`,
+    );
+  }
+  if (problems.length > 0) {
     return {
       type: 'warning' as const,
-      content: `所选分包合同担保均不在担保中（${detail}），请知悉`,
+      content: `所选分包合同担保存在异常（${problems.join('；')}），请知悉`,
     };
   }
   return null;
@@ -131,8 +138,16 @@ function noticeBondStatus(option: CrudOption | null) {
 const fields: CrudFieldConfig[] = [
   // 第一行：申请日期 / 付款日期（付款状态由日期自动判定，不在表单中编辑）
   { name: 'apply_date', label: '申请日期', type: 'date' },
-  { name: 'pay_date', label: '付款日期', type: 'date' },
-  // 第二行：关联分包合同独占一行；选择后自动带出双方单位、合同金额与收款账户
+  {
+    name: 'pay_date',
+    label: '付款日期',
+    type: 'date',
+    notBefore: {
+      field: 'apply_date',
+      message: '实际付款日期不能早于申请日期',
+    },
+  },
+  // 第二行：关联分包合同独占一行；选择后自动带出付款方缺省值、合同金额与分包单位收款账户
   {
     name: 'sub_contract_id',
     label: '分包合同',
@@ -140,28 +155,30 @@ const fields: CrudFieldConfig[] = [
     required: true,
     optionsUrl: '/api/options/sub-contracts',
     // 更换合同时清空已选的收款账号，重新从新单位的账号中选择
-    clearOnChange: ['account_picker', 'acct_name', 'acct_no', 'acct_bank'],
+    clearOnChange: [
+      'account_picker',
+      'acct_name',
+      'acct_no',
+      'acct_bank',
+      'payer_name',
+    ],
+    // 选择合同后带出签约主体作为付款方缺省值（随后可改）；收款方由合同分包单位派生
+    fillFromOption: {
+      payer_name: 'org_name',
+    },
     // 选择框右侧显示担保状态图标；担保不在担保中时仅提示、不阻止保存
     suffix: (option) => <BondStatusSuffix summary={option?.bond_summary} />,
     onChangeNotice: noticeBondStatus,
     span: 24,
   },
-  // 第三行：付款方 / 收款方（只读，由所选分包合同自动带出）
+  // 第三行：付款方（缺省取签约主体，可改为实际出款方，如第三方代付/银行代付）
   {
     name: 'payer_name',
     label: '付款方名称',
-    type: 'display',
-    optionsUrl: '/api/options/sub-contracts',
-    displayFrom: { field: 'sub_contract_id', textKey: 'org_name' },
-    placeholder: '选择合同后自动带出',
-  },
-  {
-    name: 'payee_name',
-    label: '收款方名称',
-    type: 'display',
-    optionsUrl: '/api/options/sub-contracts',
-    displayFrom: { field: 'sub_contract_id', textKey: 'vendor_name' },
-    placeholder: '选择合同后自动带出',
+    type: 'text',
+    required: true,
+    maxLength: 200,
+    placeholder: '默认取签约主体，可改为实际出款方（如银行）',
   },
   // 第四行：付款金额 / 合同金额（自动带出，只读）
   {
@@ -169,7 +186,7 @@ const fields: CrudFieldConfig[] = [
     label: '付款金额',
     type: 'decimal',
     required: true,
-    forbidZero: true,
+    min: 0.01,
   },
   {
     name: 'contract_amt',
@@ -179,7 +196,7 @@ const fields: CrudFieldConfig[] = [
     displayFrom: { field: 'sub_contract_id', textKey: 'contract_amt' },
     placeholder: '选择合同后自动带出',
   },
-  // 下方：列出所选分包合同分包/供应单位的银行账户供选择
+  // 下方：列出所选分包合同分包单位的银行账户供选择
   {
     name: 'account_picker',
     label: '收款账户',
@@ -191,17 +208,59 @@ const fields: CrudFieldConfig[] = [
       acct_no: 'acct_no',
       acct_bank: 'acct_bank',
     },
+    // 清空选择（切换为未登记账户手工录入）时同步清空账户快照
+    clearOnChange: ['acct_name', 'acct_no', 'acct_bank'],
     notSubmit: true,
     span: 24,
   },
-  { name: 'acct_name', label: '账户名称', type: 'text', maxLength: 200 },
-  { name: 'acct_no', label: '收款账号', type: 'text', maxLength: 30 },
-  { name: 'acct_bank', label: '开户银行', type: 'text', maxLength: 200 },
+  {
+    name: 'acct_name',
+    label: '账户名称',
+    type: 'text',
+    maxLength: 200,
+    // 账户为单一事实源：从台账选定账户后三项只读快照；未选时可手工录入
+    // （台账未登记的账户，如班组/个人账户）
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出；批量代付/现金等无单一账户时可留空',
+    dependencies: ['acct_no', 'acct_bank'],
+    rules: [
+      ({ getFieldValue }) => ({
+        validator: (_, value) => {
+          const acctNo = String(getFieldValue('acct_no') ?? '').trim();
+          const acctBank = String(getFieldValue('acct_bank') ?? '').trim();
+          if (!String(value ?? '').trim() && (acctNo || acctBank)) {
+            return Promise.reject(
+              new Error('填写收款账号或开户银行时必须填写账户名称'),
+            );
+          }
+          return Promise.resolve();
+        },
+      }),
+    ],
+  },
+  {
+    name: 'acct_no',
+    label: '收款账号',
+    type: 'text',
+    maxLength: 30,
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出',
+  },
+  {
+    name: 'acct_bank',
+    label: '开户银行',
+    type: 'text',
+    maxLength: 200,
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出',
+  },
   {
     name: 'remarks',
     label: '备注',
     type: 'textarea',
     maxLength: 500,
+    // 批量代付班组等无单一收款账户的场景：一笔记录 + 备注/附件承载明细
+    placeholder: '批量代付班组工资等可注明人数与期间，明细通过附件上传',
     span: 24,
   },
 ];
@@ -221,6 +280,8 @@ const toolbarFilters: CrudToolbarFilter[] = [
 ];
 
 const PayPage: React.FC = () => {
+  const { canEditModule } = useAuth();
+  const canEdit = canEditModule('pay');
   const [detail, setDetail] = useState<PaymentRow | null>(null);
   const crudRef = useRef<CrudPageApi<PaymentRow> | null>(null);
 
@@ -282,6 +343,14 @@ const PayPage: React.FC = () => {
       ),
     },
     {
+      title: '金额',
+      dataIndex: 'pay_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+      render: (_, record) => formatAmount(record.pay_amt),
+    },
+    {
       title: '付款方',
       dataIndex: 'payer_name',
       width: 240,
@@ -290,58 +359,30 @@ const PayPage: React.FC = () => {
     },
     {
       title: '收款方',
-      dataIndex: 'payee_name',
+      dataIndex: 'vendor_name',
       width: 240,
       search: false,
       ellipsis: true,
-    },
-    {
-      title: '金额',
-      dataIndex: 'pay_amt',
-      width: 110,
-      search: false,
-      align: 'right',
+      render: (_, record) => record.vendor_name || '-',
     },
     {
       title: '收款账户',
       dataIndex: 'acct_name',
       width: 240,
       search: false,
-      render: (_, record) => {
-        const { acct_name, acct_no, acct_bank } = record;
-        if (!acct_name && !acct_no && !acct_bank) return '-';
-        // 列表账号只显示后 4 位，开户银行与账号同一行展示，完整信息放在悬浮提示中
-        const acctNoText = acct_no
-          ? acct_no.length > 4
-            ? `尾号 ${acct_no.slice(-4)}`
-            : acct_no
-          : '';
-        const accountLine = [acct_bank, acctNoText].filter(Boolean).join(' · ');
-        return (
-          <Tooltip
-            title={
-              <Flex vertical gap={2}>
-                <span>收款账户名：{acct_name || '-'}</span>
-                <span>开户银行：{acct_bank || '-'}</span>
-                <span>收款账号：{acct_no || '-'}</span>
-              </Flex>
-            }
-          >
-            <Flex vertical style={{ minWidth: 0 }}>
-              <Typography.Text ellipsis>{acct_name || '-'}</Typography.Text>
-              {accountLine ? (
-                <Typography.Text
-                  type="secondary"
-                  ellipsis
-                  style={{ fontSize: 12 }}
-                >
-                  {accountLine}
-                </Typography.Text>
-              ) : null}
-            </Flex>
-          </Tooltip>
-        );
-      },
+      render: (_, record) => (
+        // 开户银行在上、账号在下固定两行展示（账号完整显示），缺失用 '-' 占位以统一行高
+        <Flex vertical style={{ minWidth: 0 }}>
+          <Typography.Text ellipsis>{record.acct_bank || '-'}</Typography.Text>
+          {record.acct_no ? (
+            <Typography.Text type="secondary" ellipsis>
+              {record.acct_no}
+            </Typography.Text>
+          ) : (
+            <Typography.Text>-</Typography.Text>
+          )}
+        </Flex>
+      ),
     },
     {
       title: '备注',
@@ -356,13 +397,14 @@ const PayPage: React.FC = () => {
   return (
     <>
       <CrudPage<PaymentRow>
-        title="付款"
+        title="付款管理"
         apiBase="/api/pay"
         columns={columns}
         fields={fields}
         formMode="drawer"
         modalWidth={900}
         scrollX={1390}
+        tableSize="small"
         hideActionColumn
         toolbarFilters={toolbarFilters}
         emptyText={{
@@ -370,6 +412,7 @@ const PayPage: React.FC = () => {
           empty: '还没有付款记录，请先有分包合同后再登记付款',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         recordFiles={{ biz: 'pay' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
@@ -378,9 +421,10 @@ const PayPage: React.FC = () => {
       <PaymentDetailDrawer
         open={Boolean(detail)}
         record={detail}
+        canEdit={canEdit}
         onClose={() => setDetail(null)}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
         onSelectRecord={(next) => setDetail(next as PaymentRow)}
       />
     </>

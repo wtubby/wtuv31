@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Flex, Tag, Tooltip, Typography } from 'antd';
+import { Flex, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type {
   CrudFieldConfig,
@@ -13,18 +13,20 @@ import {
   RECEIPT_STATUS,
   RECEIPT_STATUS_OPTIONS,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
+import { formatAmount } from '@/utils/format';
 import ReceiptDetailDrawer from './ReceiptDetailDrawer';
 
 interface ReceiptRow {
   id: number;
   version: number;
+  /** 收款方：由关联总包合同承包单位（签约主体）派生 */
   org_name?: string | null;
   main_contract_name?: string | null;
   apply_date?: string | null;
   rec_date?: string | null;
   rec_amt: string;
   payer_name: string;
-  payee_name: string;
   acct_name?: string | null;
   acct_no?: string | null;
   acct_bank?: string | null;
@@ -41,8 +43,16 @@ const fields: CrudFieldConfig[] = [
     type: 'date',
     required: true,
   },
-  { name: 'rec_date', label: '到账日期', type: 'date' },
-  // 第二行：关联总包合同独占一行；选择后自动带出双方单位、合同金额与承包单位账号
+  {
+    name: 'rec_date',
+    label: '到账日期',
+    type: 'date',
+    notBefore: {
+      field: 'apply_date',
+      message: '实际到账日期不能早于请款日期',
+    },
+  },
+  // 第二行：关联总包合同独占一行；选择后自动带出付款方缺省值、合同金额与承包单位账号
   {
     name: 'main_contract_id',
     label: '总包合同',
@@ -50,25 +60,27 @@ const fields: CrudFieldConfig[] = [
     required: true,
     optionsUrl: '/api/options/main-contracts',
     // 更换合同时清空已选的收款账号，重新从新组织的账号中选择
-    clearOnChange: ['account_picker', 'acct_name', 'acct_no', 'acct_bank'],
+    clearOnChange: [
+      'account_picker',
+      'acct_name',
+      'acct_no',
+      'acct_bank',
+      'payer_name',
+    ],
+    // 选择合同后带出合同发包单位作为付款方缺省值（随后可改）；收款方由合同承包单位派生
+    fillFromOption: {
+      payer_name: 'client_name',
+    },
     span: 24,
   },
-  // 第三行：发包单位 / 承包单位（只读，由所选总包合同自动带出）
+  // 第三行：付款方（缺省取发包单位，可改为实际付款方，如第三方代付/银行代付）
   {
     name: 'payer_name',
-    label: '发包单位',
-    type: 'display',
-    optionsUrl: '/api/options/main-contracts',
-    displayFrom: { field: 'main_contract_id', textKey: 'client_name' },
-    placeholder: '选择合同后自动带出',
-  },
-  {
-    name: 'payee_name',
-    label: '承包单位',
-    type: 'display',
-    optionsUrl: '/api/options/main-contracts',
-    displayFrom: { field: 'main_contract_id', textKey: 'org_name' },
-    placeholder: '选择合同后自动带出',
+    label: '付款方名称',
+    type: 'text',
+    required: true,
+    maxLength: 200,
+    placeholder: '默认取发包单位，可改为实际付款方（如银行）',
   },
   // 第四行：收款金额 / 合同金额（自动带出，只读）
   {
@@ -76,7 +88,7 @@ const fields: CrudFieldConfig[] = [
     label: '收款金额',
     type: 'decimal',
     required: true,
-    forbidZero: true,
+    min: 0.01,
   },
   {
     name: 'contract_amt',
@@ -98,12 +110,51 @@ const fields: CrudFieldConfig[] = [
       acct_no: 'acct_no',
       acct_bank: 'acct_bank',
     },
+    // 清空选择（切换为未登记账户手工录入）时同步清空账户快照
+    clearOnChange: ['acct_name', 'acct_no', 'acct_bank'],
     notSubmit: true,
     span: 24,
   },
-  { name: 'acct_name', label: '账户名称', type: 'text', maxLength: 200 },
-  { name: 'acct_no', label: '收款账号', type: 'text', maxLength: 30 },
-  { name: 'acct_bank', label: '开户银行', type: 'text', maxLength: 200 },
+  {
+    name: 'acct_name',
+    label: '账户名称',
+    type: 'text',
+    maxLength: 200,
+    // 账户为单一事实源：从台账选定账户后三项只读快照；未选时可手工录入
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出；现金等无账户时可留空',
+    dependencies: ['acct_no', 'acct_bank'],
+    rules: [
+      ({ getFieldValue }) => ({
+        validator: (_, value) => {
+          const acctNo = String(getFieldValue('acct_no') ?? '').trim();
+          const acctBank = String(getFieldValue('acct_bank') ?? '').trim();
+          if (!String(value ?? '').trim() && (acctNo || acctBank)) {
+            return Promise.reject(
+              new Error('填写收款账号或开户银行时必须填写账户名称'),
+            );
+          }
+          return Promise.resolve();
+        },
+      }),
+    ],
+  },
+  {
+    name: 'acct_no',
+    label: '收款账号',
+    type: 'text',
+    maxLength: 30,
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出',
+  },
+  {
+    name: 'acct_bank',
+    label: '开户银行',
+    type: 'text',
+    maxLength: 200,
+    readOnly: (values) => Boolean(values.account_picker),
+    placeholder: '选择收款账户后自动带出',
+  },
   {
     name: 'remarks',
     label: '备注',
@@ -128,6 +179,8 @@ const toolbarFilters: CrudToolbarFilter[] = [
 ];
 
 const ReceivePage: React.FC = () => {
+  const { canEditModule } = useAuth();
+  const canEdit = canEditModule('receive');
   const [detail, setDetail] = useState<ReceiptRow | null>(null);
   const crudRef = useRef<CrudPageApi<ReceiptRow> | null>(null);
 
@@ -189,6 +242,14 @@ const ReceivePage: React.FC = () => {
       ),
     },
     {
+      title: '金额',
+      dataIndex: 'rec_amt',
+      width: 110,
+      search: false,
+      align: 'right',
+      render: (_, record) => formatAmount(record.rec_amt),
+    },
+    {
       title: '付款方',
       dataIndex: 'payer_name',
       width: 240,
@@ -197,58 +258,30 @@ const ReceivePage: React.FC = () => {
     },
     {
       title: '收款方',
-      dataIndex: 'payee_name',
+      dataIndex: 'org_name',
       width: 240,
       search: false,
       ellipsis: true,
-    },
-    {
-      title: '金额',
-      dataIndex: 'rec_amt',
-      width: 110,
-      search: false,
-      align: 'right',
+      render: (_, record) => record.org_name || '-',
     },
     {
       title: '收款账户',
       dataIndex: 'acct_name',
       width: 240,
       search: false,
-      render: (_, record) => {
-        const { acct_name, acct_no, acct_bank } = record;
-        if (!acct_name && !acct_no && !acct_bank) return '-';
-        // 列表账号只显示后 4 位，开户银行与账号同一行展示，完整信息放在悬浮提示中
-        const acctNoText = acct_no
-          ? acct_no.length > 4
-            ? `尾号 ${acct_no.slice(-4)}`
-            : acct_no
-          : '';
-        const accountLine = [acct_bank, acctNoText].filter(Boolean).join(' · ');
-        return (
-          <Tooltip
-            title={
-              <Flex vertical gap={2}>
-                <span>收款账户名：{acct_name || '-'}</span>
-                <span>开户银行：{acct_bank || '-'}</span>
-                <span>收款账号：{acct_no || '-'}</span>
-              </Flex>
-            }
-          >
-            <Flex vertical style={{ minWidth: 0 }}>
-              <Typography.Text ellipsis>{acct_name || '-'}</Typography.Text>
-              {accountLine ? (
-                <Typography.Text
-                  type="secondary"
-                  ellipsis
-                  style={{ fontSize: 12 }}
-                >
-                  {accountLine}
-                </Typography.Text>
-              ) : null}
-            </Flex>
-          </Tooltip>
-        );
-      },
+      render: (_, record) => (
+        // 开户银行在上、账号在下固定两行展示（账号完整显示），缺失用 '-' 占位以统一行高
+        <Flex vertical style={{ minWidth: 0 }}>
+          <Typography.Text ellipsis>{record.acct_bank || '-'}</Typography.Text>
+          {record.acct_no ? (
+            <Typography.Text type="secondary" ellipsis>
+              {record.acct_no}
+            </Typography.Text>
+          ) : (
+            <Typography.Text>-</Typography.Text>
+          )}
+        </Flex>
+      ),
     },
     {
       title: '备注',
@@ -263,13 +296,14 @@ const ReceivePage: React.FC = () => {
   return (
     <>
       <CrudPage<ReceiptRow>
-        title="收款"
+        title="收款管理"
         apiBase="/api/receive"
         columns={columns}
         fields={fields}
         formMode="drawer"
         modalWidth={900}
         scrollX={1390}
+        tableSize="small"
         hideActionColumn
         toolbarFilters={toolbarFilters}
         emptyText={{
@@ -277,6 +311,7 @@ const ReceivePage: React.FC = () => {
           empty: '还没有收款记录，请先有总包合同后再登记收款',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         recordFiles={{ biz: 'receive' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
@@ -285,9 +320,10 @@ const ReceivePage: React.FC = () => {
       <ReceiptDetailDrawer
         open={Boolean(detail)}
         record={detail}
+        canEdit={canEdit}
         onClose={() => setDetail(null)}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
         onSelectRecord={(next) => setDetail(next as ReceiptRow)}
       />
     </>

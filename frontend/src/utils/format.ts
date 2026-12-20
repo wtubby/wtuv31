@@ -19,10 +19,10 @@ export function formatCurrencyOrDash(value: unknown): string {
   return formatCurrency(num);
 }
 
-/** 金额两位小数纯文本（不含货币符号），空值显示 '-' */
+/** 金额千分位两位小数纯文本（不含货币符号），空值显示 '-' */
 export function formatAmount(value: unknown): string {
   if (value === null || value === undefined || value === '') return '-';
   const num = Number(value);
   if (!Number.isFinite(num)) return '-';
-  return num.toFixed(2);
+  return AMOUNT_FORMATTER.format(num);
 }

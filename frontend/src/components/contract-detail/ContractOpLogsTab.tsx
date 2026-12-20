@@ -1,15 +1,6 @@
 import { HistoryOutlined } from '@ant-design/icons';
 import type { TimelineProps } from 'antd';
-import {
-  Button,
-  Card,
-  Empty,
-  Flex,
-  Modal,
-  Tag,
-  Timeline,
-  Typography,
-} from 'antd';
+import { Card, Empty, Flex, Modal, Tag, Timeline, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import {
@@ -78,9 +69,9 @@ const ContractOpLogsTab: React.FC<ContractOpLogsTabProps> = ({
           </Tag>
           <Typography.Text>{row.operator_name || '-'}</Typography.Text>
           {row.changes ? (
-            <Button type="link" size="small" onClick={() => setDetail(row)}>
+            <Typography.Link onClick={() => setDetail(row)}>
               变更明细
-            </Button>
+            </Typography.Link>
           ) : null}
         </Flex>
       </Flex>

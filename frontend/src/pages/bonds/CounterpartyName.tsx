@@ -12,7 +12,7 @@ export interface CounterpartyFields {
 
 /**
  * 担保对手单位展示：
- * - 直接取合同上保存的对手方名称（上游=发包单位，下游=分包/供应单位）
+ * - 直接取合同上保存的对手方名称（上游=发包单位，下游=分包单位）
  * - 与单位管理（company）中的当前名称不一致时提示名称已被修改
  */
 const CounterpartyName: FC<{ record: CounterpartyFields }> = ({ record }) => {

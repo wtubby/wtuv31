@@ -7,9 +7,8 @@ import {
   PaperClipOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
-import { Button, Flex, Popconfirm, Space, Spin } from 'antd';
+import { Alert, Button, Flex, Popconfirm, Space, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { request } from '@/api/request';
 import ContractBondsTab from '@/components/contract-detail/ContractBondsTab';
 import ContractDetailShell, {
   type ContractDetailCard,
@@ -19,6 +18,7 @@ import ContractFilesTab from '@/components/contract-detail/ContractFilesTab';
 import ContractOpLogsTab from '@/components/contract-detail/ContractOpLogsTab';
 import { SUB_ARCHIVE_FILE_MODULES } from '@/components/contract-detail/constants';
 import type { SubSummary } from '@/components/contract-detail/types';
+import { useContractSummary } from '@/components/contract-detail/useContractSummary';
 import { CONTRACT_STATUS } from '@/constants/enums';
 import MainContractDetailDrawer from '@/pages/main-contracts/components/MainContractDetailDrawer';
 import { useAuth } from '@/stores/authStore';
@@ -29,7 +29,7 @@ import SubPaymentsTab from './SubPaymentsTab';
 
 export interface SubContractDetailDrawerProps {
   open: boolean;
-  record: { id: number; contract_name?: string } | null;
+  record: { id: number; contract_name?: string; version?: number } | null;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;
@@ -48,8 +48,6 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
   zIndex,
 }) => {
   const { canAccessModule, canEditModule } = useAuth();
-  const [summary, setSummary] = useState<SubSummary | null>(null);
-  const [loading, setLoading] = useState(false);
   const [activeKey, setActiveKey] = useState('overview');
   const [refreshToken, setRefreshToken] = useState(0);
   const [mainDetail, setMainDetail] = useState<{
@@ -58,31 +56,23 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
   } | null>(null);
   const dirtyRef = useRef(false);
   const contractId = record?.id ?? null;
+  const recordVersion = record?.version;
 
-  const loadSummary = useCallback(async () => {
-    if (!contractId) return;
-    setLoading(true);
-    try {
-      const res = await request<{ success: boolean; data: SubSummary }>(
-        `/api/sub/${contractId}/summary`,
-        { method: 'GET' },
-      );
-      setSummary(res.data ?? null);
-    } catch {
-      setSummary(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [contractId]);
+  const { summary, loading, loadError, reload } =
+    useContractSummary<SubSummary>({
+      open,
+      contractId,
+      version: recordVersion,
+      url: contractId ? `/api/sub/${contractId}/summary` : '',
+    });
 
   useEffect(() => {
     if (!open || !contractId) return;
     setActiveKey('overview');
-    setSummary(null);
     setMainDetail(null);
     dirtyRef.current = false;
-    void loadSummary();
-  }, [open, contractId, loadSummary]);
+    // version 变化只刷新数据，不重置用户正在查看的页签
+  }, [open, contractId]);
 
   useEffect(() => {
     if (!open) setMainDetail(null);
@@ -90,9 +80,9 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
 
   const handleChanged = useCallback(() => {
     dirtyRef.current = true;
-    void loadSummary();
+    void reload();
     setRefreshToken((prev) => prev + 1);
-  }, [loadSummary]);
+  }, [reload]);
 
   const handleClose = () => {
     if (dirtyRef.current) onChanged?.();
@@ -287,9 +277,32 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
                   ),
                 },
               ]
-            : tabs
+            : loadError && !contract
+              ? [
+                  {
+                    key: 'error',
+                    label: '加载失败',
+                    children: (
+                      <Alert
+                        type="error"
+                        showIcon
+                        title="合同详情加载失败，请重试"
+                        action={
+                          <Button onClick={() => void reload()}>重试</Button>
+                        }
+                      />
+                    ),
+                  },
+                ]
+              : tabs
         }
-        activeKey={loading && !contract ? 'loading' : activeKey}
+        activeKey={
+          loading && !contract
+            ? 'loading'
+            : loadError && !contract
+              ? 'error'
+              : activeKey
+        }
         onActiveKeyChange={setActiveKey}
         zIndex={zIndex}
         shareUrl={

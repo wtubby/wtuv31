@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { App, Button, Tag } from 'antd';
+import { App, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import {
   BankAccountsPanel,
@@ -18,6 +18,7 @@ import {
   enumColor,
   enumText,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
 import OrgDetailDrawer from './OrgDetailDrawer';
 
 interface OrgRow {
@@ -69,7 +70,7 @@ const fields: CrudFieldConfig[] = [
     maxLength: 30,
   },
   { name: 'legal_person', label: '法定代表人', type: 'text', maxLength: 50 },
-  { name: 'reg_capital', label: '注册资金', type: 'decimal' },
+  { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
   { name: 'establish_date', label: '成立时间', type: 'date' },
   { name: 'address', label: '地址', type: 'text', maxLength: 500, span: 24 },
   {
@@ -93,6 +94,8 @@ const fields: CrudFieldConfig[] = [
 
 const OrgPage: React.FC = () => {
   const { message } = App.useApp();
+  const { canEditModule } = useAuth();
+  const canEdit = canEditModule('org');
   const [detail, setDetail] = useState<OrgRow | null>(null);
   const [accountSeq, setAccountSeq] = useState(0);
   const crudRef = useRef<CrudPageApi<OrgRow> | null>(null);
@@ -142,14 +145,13 @@ const OrgPage: React.FC = () => {
       dataIndex: 'name',
       search: false,
       render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ padding: 0, textAlign: 'left', whiteSpace: 'normal' }}
+        <Typography.Link
+          title={record.name || undefined}
+          style={{ whiteSpace: 'normal', textAlign: 'left' }}
           onClick={() => setDetail(record)}
         >
           {record.name || '-'}
-        </Button>
+        </Typography.Link>
       ),
     },
     {
@@ -235,6 +237,7 @@ const OrgPage: React.FC = () => {
           empty: '还没有组织，点击右上角「新建组织」开始',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}
@@ -251,6 +254,7 @@ const OrgPage: React.FC = () => {
               record={record}
               refreshToken={accountSeq}
               onChanged={bumpAccounts}
+              readOnly={!canEdit}
             />
           ) : null
         }
@@ -259,10 +263,11 @@ const OrgPage: React.FC = () => {
         open={Boolean(detail)}
         record={detail}
         onClose={() => setDetail(null)}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
         accountRefreshToken={accountSeq}
         onAccountsChanged={bumpAccounts}
+        canEdit={canEdit}
       />
     </>
   );

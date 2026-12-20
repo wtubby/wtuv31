@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import type { FormInstance, TableProps, UploadProps } from 'antd';
 import {
+  Alert,
   App,
   Button,
   Empty,
@@ -112,6 +113,8 @@ export interface RecordFilesFieldProps {
   enableOcr?: boolean;
   /** 表单场景下暂存文件，保存记录后再统一补传 */
   deferUpload?: boolean;
+  /** 只读模式：保留下载与预览，隐藏全部写操作 */
+  readOnly?: boolean;
   /** OCR 回填成功后回调，参数为实际写入的字段名（供表单联动区分 OCR 来源） */
   onOcrApplied?: (fields: string[]) => void;
 }
@@ -130,6 +133,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       form,
       enableOcr = false,
       deferUpload = false,
+      readOnly = false,
       onOcrApplied,
     }: RecordFilesFieldProps,
     ref: ForwardedRef<RecordFilesFieldApi>,
@@ -143,6 +147,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       { value: string; label: string }[]
     >([]);
     const [files, setFiles] = useState<RecordFileItem[]>([]);
+    const [loadError, setLoadError] = useState(false);
     const [pending, setPending] = useState<PendingFileItem[]>([]);
     const pendingRef = useRef<PendingFileItem[]>([]);
     const [loading, setLoading] = useState(false);
@@ -223,14 +228,18 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
     const loadList = useCallback(async () => {
       if (!recordId) {
         setFiles([]);
+        setLoadError(false);
         return;
       }
       setLoading(true);
+      setLoadError(false);
       try {
         const res = await queryRecordFiles(biz, recordId);
         setFiles(res.data ?? []);
       } catch {
+        // 加载失败不能伪装成「暂无附件」，需明确提示并支持重试
         setFiles([]);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -385,8 +394,12 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
               </div>
             ),
           });
+        } else if (Object.keys(values).length > 0) {
+          message.success(
+            `识别完成，已自动填写 ${Object.keys(values).length} 项发票信息，请核对后保存`,
+          );
         } else {
-          message.success('识别完成，已自动填写发票信息');
+          message.info('识别完成，但未发现可回填的发票信息');
         }
       } catch (error) {
         const err = error instanceof Error ? error : new Error('发票识别失败');
@@ -575,14 +588,16 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
                 >
                   预览
                 </Button>
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  onClick={() => removePending(pending.uid)}
-                >
-                  移除
-                </Button>
+                {!readOnly ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    onClick={() => removePending(pending.uid)}
+                  >
+                    移除
+                  </Button>
+                ) : null}
               </Space>
             );
           }
@@ -604,26 +619,34 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
               >
                 下载
               </Button>
-              <Button type="link" size="small" onClick={() => openEdit(saved)}>
-                编辑
-              </Button>
-              <Popconfirm
-                title="确定删除该附件吗？"
-                description="将同时删除数据库记录与物理文件"
-                okText="删除"
-                cancelText="取消"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => handleDelete(saved)}
-              >
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                >
-                  删除
-                </Button>
-              </Popconfirm>
+              {!readOnly ? (
+                <>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => openEdit(saved)}
+                  >
+                    编辑
+                  </Button>
+                  <Popconfirm
+                    title="确定删除该附件吗？"
+                    description="将同时删除数据库记录与物理文件"
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => handleDelete(saved)}
+                  >
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                    >
+                      删除
+                    </Button>
+                  </Popconfirm>
+                </>
+              ) : null}
             </Space>
           );
         },
@@ -636,46 +659,65 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       <Flex vertical gap="small">
         <Flex justify="space-between" align="center" wrap gap="small">
           <Typography.Text strong>附件资料</Typography.Text>
-          <Space size="small" wrap>
-            {canOcr ? (
+          {!readOnly ? (
+            <Space size="small" wrap>
+              {canOcr ? (
+                <Upload
+                  customRequest={handleOcrUpload}
+                  showUploadList={false}
+                  accept=".jpg,.jpeg,.png,.bmp,.pdf,.ofd"
+                >
+                  <Button
+                    type="primary"
+                    icon={<ScanOutlined />}
+                    loading={ocrRunning}
+                  >
+                    上传发票识别（自动填表）
+                  </Button>
+                </Upload>
+              ) : null}
               <Upload
-                customRequest={handleOcrUpload}
+                customRequest={handleUpload}
                 showUploadList={false}
-                accept=".jpg,.jpeg,.png,.bmp,.pdf,.ofd"
+                multiple
+                accept={acceptExtensions || undefined}
               >
-                <Button icon={<ScanOutlined />} loading={ocrRunning}>
-                  上传发票识别
+                <Button icon={<UploadOutlined />} loading={uploading}>
+                  上传附件
                 </Button>
               </Upload>
-            ) : null}
-            <Upload
-              customRequest={handleUpload}
-              showUploadList={false}
-              multiple
-              accept={acceptExtensions || undefined}
-            >
-              <Button icon={<UploadOutlined />} loading={uploading}>
-                上传附件
-              </Button>
-            </Upload>
-          </Space>
+            </Space>
+          ) : null}
         </Flex>
-        <Table<DisplayRowItem>
-          rowKey="key"
-          size="small"
-          loading={loading}
-          dataSource={displayRows}
-          columns={columns}
-          pagination={false}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无附件"
-              />
-            ),
-          }}
-        />
+        {loadError ? (
+          <Alert
+            type="error"
+            showIcon
+            title="附件列表加载失败，请重试"
+            action={
+              <Button size="small" onClick={() => void loadList()}>
+                重试
+              </Button>
+            }
+          />
+        ) : (
+          <Table<DisplayRowItem>
+            rowKey="key"
+            size="small"
+            loading={loading}
+            dataSource={displayRows}
+            columns={columns}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="暂无附件"
+                />
+              ),
+            }}
+          />
+        )}
 
         {preview?.kind === 'image' ? (
           <Image

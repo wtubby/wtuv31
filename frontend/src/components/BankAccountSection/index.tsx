@@ -1,5 +1,6 @@
 import { PlusOutlined } from '@ant-design/icons';
 import {
+  Alert,
   App,
   Button,
   Col,
@@ -48,6 +49,8 @@ export interface BankAccountSectionProps {
   refreshToken?: number;
   /** 账号新增/编辑/删除/设为默认后回调 */
   onChanged?: () => void;
+  /** 只读时保留账号展示，隐藏全部写操作入口 */
+  readOnly?: boolean;
 }
 
 const OWNER_LABEL: Record<BankAccountOwnerType, string> = {
@@ -182,10 +185,12 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   owner,
   refreshToken,
   onChanged,
+  readOnly = false,
 }) => {
   const { message } = App.useApp();
   const [accounts, setAccounts] = useState<BankAccountItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<number | null>(null);
@@ -199,13 +204,16 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   const loadAccounts = useCallback(async () => {
     if (!ownerId) {
       setAccounts([]);
+      setLoadError(false);
       return;
     }
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await queryBankAccounts(ownerType, ownerId);
       setAccounts(res.data ?? []);
     } catch {
+      setLoadError(true);
       // 错误提示由 request errorHandler 统一处理
     } finally {
       setLoading(false);
@@ -215,6 +223,13 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   useEffect(() => {
     void loadAccounts();
   }, [loadAccounts, refreshToken]);
+
+  useEffect(() => {
+    if (readOnly) {
+      setCreateOpen(false);
+      setEditingId(null);
+    }
+  }, [readOnly]);
 
   // Form 实例复用：打开新建弹窗时同步初值（账户名称默认带出归属组织/单位名称）
   useEffect(() => {
@@ -226,7 +241,9 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   }, [createOpen, form, ownerName]);
 
   const openCreate = () => {
-    setCreateOpen(true);
+    if (!readOnly) {
+      setCreateOpen(true);
+    }
   };
 
   const handleCreate = async () => {
@@ -321,6 +338,7 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   };
 
   const renderActions = (row: BankAccountItem) => {
+    if (readOnly) return null;
     const isDefault = Number(row.is_default) === 1;
     return (
       <Space size={0}>
@@ -356,7 +374,7 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
   };
 
   const renderAccountItem = (row: BankAccountItem) => {
-    if (editingId === row.id) {
+    if (!readOnly && editingId === row.id) {
       return (
         <AccountInlineEditor
           key={row.id}
@@ -392,7 +410,9 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
                     size="small"
                     checked={row.status === 'active'}
                     loading={statusUpdatingId === row.id}
-                    disabled={isDefault && row.status === 'active'}
+                    disabled={
+                      readOnly || (isDefault && row.status === 'active')
+                    }
                     checkedChildren="正常"
                     unCheckedChildren="冻结"
                     onChange={(checked) =>
@@ -437,15 +457,30 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
           一个{ownerLabel}
           可有多个账号，其中只能有一个默认账号；第一个新增的账号会自动设为默认。
         </span>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={openCreate}
-          disabled={!ownerId}
-        >
-          新建账号
-        </Button>
+        {!readOnly ? (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openCreate}
+            disabled={!ownerId}
+          >
+            新建账号
+          </Button>
+        ) : null}
       </div>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="银行账号加载失败，请重试"
+          style={{ marginBottom: 12 }}
+          action={
+            <Button size="small" onClick={() => void loadAccounts()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
       <Spin spinning={loading}>
         {accounts.length > 0 ? (
           <Listy<BankAccountItem>
@@ -453,13 +488,13 @@ const BankAccountSection: FC<BankAccountSectionProps> = ({
             rowKey="id"
             itemRender={(row) => renderAccountItem(row)}
           />
-        ) : (
+        ) : !loadError ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无账号" />
-        )}
+        ) : null}
       </Spin>
       <Modal
         title="新建账号"
-        open={createOpen}
+        open={!readOnly && createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={handleCreate}
         confirmLoading={saving}

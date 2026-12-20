@@ -153,6 +153,7 @@ interface BankAccountsPanelProps {
   record: BankAccountOwner;
   refreshToken?: number;
   onChanged?: () => void;
+  readOnly?: boolean;
 }
 
 /** 编辑组织/单位抽屉内的银行账号管理区块（独立于实体表单，避免表单嵌套） */
@@ -161,6 +162,7 @@ export const BankAccountsPanel: FC<BankAccountsPanelProps> = ({
   record,
   refreshToken,
   onChanged,
+  readOnly = false,
 }) => (
   <Flex vertical gap={8} style={{ marginTop: 4 }}>
     <Divider style={{ margin: '4px 0 8px' }} />
@@ -173,6 +175,7 @@ export const BankAccountsPanel: FC<BankAccountsPanelProps> = ({
       owner={record}
       refreshToken={refreshToken}
       onChanged={onChanged}
+      readOnly={readOnly}
     />
   </Flex>
 );

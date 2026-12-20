@@ -8,6 +8,7 @@ export type InvoiceOutDetailRecord = InvoiceDetailRecord;
 export interface InvoiceOutDetailDrawerProps {
   open: boolean;
   record: InvoiceOutDetailRecord | null;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;

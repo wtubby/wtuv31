@@ -48,7 +48,7 @@ export interface ContractDetailShellProps {
   title: ReactNode;
   status?: string | null;
   statusDict?: EnumDict;
-  /** 右侧高频操作按钮插槽 */
+  /** 右侧高频操作按钮插槽（渲染在抽屉标题栏右上角，与「复制直达链接」并列） */
   headerActions?: ReactNode;
   cards: ContractDetailCard[];
   tabs: ContractDetailTab[];
@@ -62,7 +62,7 @@ export interface ContractDetailShellProps {
 
 /**
  * 合同详情公共外壳：
- * - Drawer（size=min(1120px, 94vw)、destroyOnHidden）
+ * - Drawer（size=min(1120px, 94vw)、destroyOnHidden），编辑/复制链接等操作走 extra 标题栏右侧
  * - 固定头部标题行 + 4 格资金进度卡片 + 带数量 Tabs
  * - Tabs 只渲染激活项：避免隐藏页签跟随 refreshToken 发请求
  */
@@ -117,6 +117,18 @@ const ContractDetailShell: React.FC<ContractDetailShellProps> = ({
       size="min(1120px, 94vw)"
       zIndex={zIndex}
       onClose={onClose}
+      extra={
+        headerActions || shareUrl ? (
+          <Flex align="center" gap={8}>
+            {headerActions}
+            {shareUrl ? (
+              <Button icon={<CopyOutlined />} onClick={handleCopy}>
+                复制直达链接
+              </Button>
+            ) : null}
+          </Flex>
+        ) : null
+      }
       destroyOnHidden
       styles={{
         body: {
@@ -128,28 +140,16 @@ const ContractDetailShell: React.FC<ContractDetailShellProps> = ({
       footer={footer}
     >
       <Flex vertical gap={16}>
-        {/* 固定头部：名称 + 状态 + 副信息 + 右侧操作 */}
-        <Flex vertical gap={8}>
-          <Flex align="center" justify="space-between" gap={12} wrap>
-            <Flex align="center" gap={8} wrap>
-              <Typography.Title level={4} style={{ margin: 0 }}>
-                {title}
-              </Typography.Title>
-              {status ? (
-                <Tag color={enumColor(statusDict ?? {}, status)}>
-                  {enumText(statusDict ?? {}, status, status)}
-                </Tag>
-              ) : null}
-            </Flex>
-            <Flex align="center" gap={8} wrap>
-              {headerActions}
-              {shareUrl ? (
-                <Button icon={<CopyOutlined />} onClick={handleCopy}>
-                  复制直达链接
-                </Button>
-              ) : null}
-            </Flex>
-          </Flex>
+        {/* 固定头部：名称 + 状态（高频操作按钮提升至抽屉标题栏右侧） */}
+        <Flex align="center" gap={8} wrap>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {title}
+          </Typography.Title>
+          {status ? (
+            <Tag color={enumColor(statusDict ?? {}, status)}>
+              {enumText(statusDict ?? {}, status, status)}
+            </Tag>
+          ) : null}
         </Flex>
 
         {/* 4 格资金进度卡片 */}

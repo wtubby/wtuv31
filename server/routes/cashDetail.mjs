@@ -62,10 +62,12 @@ const PAYMENT_CONFIG = {
   title: '付款',
   table: 'payments',
   recordSql: `SELECT t.*, sc.contract_name AS sub_contract_name,
-      mc.contract_name AS main_contract_name, o.name AS org_name
+      mc.contract_name AS main_contract_name, o.name AS org_name,
+      COALESCE(c.name, sc.vendor_name) AS vendor_name
     FROM payments t
     LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id
     LEFT JOIN main_contracts mc ON mc.id = sc.main_contract_id
+    LEFT JOIN company c ON c.id = sc.vendor_id
     LEFT JOIN orgs o ON o.id = t.org_id`,
   contractSql: `SELECT sc.id, sc.contract_name, sc.org_id, sc.vendor_id, sc.main_contract_id,
       sc.contract_amt, sc.settle_amt, sc.settle_date,

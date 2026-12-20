@@ -9,6 +9,23 @@ export interface FeedbackApis {
 
 let feedbackApis: FeedbackApis | null = null;
 
+/** 登录失效提示的全局去重标记，避免并发 401 弹出多条相同提示 */
+let unauthorizedNotified = false;
+
+/** 登录成功后（或任意请求成功）复位去重标记，供测试与重新登录时调用 */
+export function resetUnauthorizedNotice() {
+  unauthorizedNotified = false;
+}
+
+function shouldNotifyUnauthorized(): boolean {
+  if (typeof window === 'undefined') return false;
+  // 已在登录页时静默处理，仅保留事件广播
+  if (window.location.pathname === '/login') return false;
+  if (unauthorizedNotified) return false;
+  unauthorizedNotified = true;
+  return true;
+}
+
 /**
  * 由 App 内的桥接组件注入 message/notification 实例，
  * 让请求错误提示能够消费 ConfigProvider 上下文（主题、locale 等）。
@@ -85,17 +102,32 @@ function showBizError(error: BizError) {
   }
 }
 
-function showMessage(text: string, type: 'error' | 'warning' = 'error') {
+function getHttpStatusMessage(status: number): string {
+  if (status === 403) return '当前账号没有执行此操作的权限';
+  if (status === 404) return '请求的数据不存在或已被删除';
+  if (status === 409) return '数据已被他人修改，请刷新后重试';
+  if (status === 422) return '提交的内容不符合要求，请检查后重试';
+  if (status === 429) return '操作过于频繁，请稍后重试';
+  if (status >= 500) return '服务暂时不可用，请稍后重试';
+  return `请求失败（HTTP ${status}），请稍后重试`;
+}
+
+function showMessage(
+  text: string,
+  type: 'error' | 'warning' = 'error',
+  key?: string,
+) {
   if (!feedbackApis) {
     if (typeof console !== 'undefined') {
       console.error('[request]', text);
     }
     return;
   }
+  const content = key ? { content: text, key } : text;
   if (type === 'warning') {
-    feedbackApis.message.warning(text);
+    feedbackApis.message.warning(content);
   } else {
-    feedbackApis.message.error(text);
+    feedbackApis.message.error(content);
   }
 }
 
@@ -158,6 +190,8 @@ export async function request<T = unknown>(
       }
       throw error;
     }
+    // 请求成功说明会话有效，允许下次登录失效重新提示
+    unauthorizedNotified = false;
     return body as T;
   } catch (error) {
     if (error instanceof BizError) {
@@ -171,22 +205,24 @@ export async function request<T = unknown>(
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('wtu:unauthorized'));
         }
-        if (!skipErrorHandler) {
-          showMessage('登录已失效，请重新登录');
+        if (!skipErrorHandler && shouldNotifyUnauthorized()) {
+          showMessage('登录已失效，请重新登录', 'error', 'auth-unauthorized');
         }
       } else if (!skipErrorHandler) {
         const serverMessage = (
           response.data as Partial<ResponseStructure> | undefined
         )?.errorMessage;
-        showMessage(serverMessage || `Response status:${response.status}`);
+        showMessage(serverMessage || getHttpStatusMessage(response.status));
       }
     } else if (!skipErrorHandler) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        showMessage('网络不可用，请检查网络连接后重试。');
+        showMessage('网络不可用，请检查网络连接后重试');
+      } else if (axiosError?.code === 'ECONNABORTED') {
+        showMessage('请求超时，请检查网络后重试');
       } else if (axiosError?.request) {
-        showMessage('None response! Please retry.');
+        showMessage('无法连接服务器，请检查网络或服务状态后重试');
       } else {
-        showMessage('Request error, please retry.');
+        showMessage('请求发生异常，请稍后重试');
       }
     }
     throw error;

@@ -1,6 +1,6 @@
 import { App, Button, Drawer, Flex, Form, Input, Radio, Select } from 'antd';
 import type { FC } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createUser, updateUser } from '@/api/users';
 import { useAuth } from '@/stores/authStore';
 import type { OrgOption, RoleOption, UserFormValues, UserItem } from '../data';
@@ -26,6 +26,8 @@ const UserFormDrawer: FC<UserFormDrawerProps> = ({
   const { message } = App.useApp();
   const { user: currentUser } = useAuth();
   const [form] = Form.useForm<UserFormValues>();
+  const formId = useId();
+  const submitLockRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const isEdit = Boolean(user);
   const isSelf = Boolean(user && currentUser?.userid === String(user.id));
@@ -53,13 +55,9 @@ const UserFormDrawer: FC<UserFormDrawerProps> = ({
     }
   }, [open, user, form]);
 
-  const handleSubmit = async () => {
-    let values: UserFormValues;
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
+  const handleSubmit = async (values: UserFormValues) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -81,6 +79,7 @@ const UserFormDrawer: FC<UserFormDrawerProps> = ({
     } catch {
       // 错误提示由 request errorHandler 统一处理
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };
@@ -95,18 +94,26 @@ const UserFormDrawer: FC<UserFormDrawerProps> = ({
       footer={
         <Flex justify="flex-end" gap={8}>
           <Button onClick={onClose}>取消</Button>
-          <Button type="primary" loading={saving} onClick={handleSubmit}>
+          <Button
+            type="primary"
+            htmlType="submit"
+            form={formId}
+            loading={saving}
+          >
             保存
           </Button>
         </Flex>
       }
     >
       <Form<UserFormValues>
+        id={formId}
         form={form}
         layout="horizontal"
         labelCol={{ flex: '88px' }}
         wrapperCol={{ flex: '1 1 0' }}
         preserve={false}
+        scrollToFirstError
+        onFinish={handleSubmit}
       >
         <Form.Item
           name="username"

@@ -1,20 +1,23 @@
-import { SafetyCertificateOutlined, TeamOutlined } from '@ant-design/icons';
+import {
+  FileProtectOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
-import { App, Button, Tag, Tooltip, theme } from 'antd';
+import { App, Tag, Tooltip, Typography, theme } from 'antd';
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { request } from '@/api/request';
 import AmountProgress from '@/components/AmountProgress';
 import type {
   CrudFieldConfig,
+  CrudFieldExtraContext,
   CrudPageApi,
   CrudToolbarFilter,
 } from '@/components/CrudPage';
 import CrudPage from '@/components/CrudPage';
 import {
-  BOND_STATUS,
-  BOND_TYPE,
   CONTRACT_STATUS,
   CONTRACT_STATUS_OPTIONS,
   enumColor,
@@ -22,9 +25,15 @@ import {
   SUB_CONTRACT_TYPE,
   SUB_CONTRACT_TYPE_OPTIONS,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
+import { bondItemText, bondVisual, parseBondSummary } from '@/utils/bond';
+import { formatAmount } from '@/utils/format';
 import SubContractDetailDrawer from './components/SubContractDetailDrawer';
 import {
+  type BondLoadState,
   createSubContractBonds,
+  describeBondCreateResult,
+  describeBondSyncResult,
   SubContractBondFields,
   syncSubContractBonds,
 } from './SubContractBondFields';
@@ -35,6 +44,8 @@ interface SubContractRow {
   org_name?: string | null;
   org_short_name?: string | null;
   vendor_name?: string | null;
+  org_locked?: number | boolean | null;
+  has_doc_downstream?: number | boolean | null;
   main_contract_name?: string | null;
   contract_name: string;
   type: string;
@@ -43,7 +54,7 @@ interface SubContractRow {
   settle_amt?: string | null;
   paid_amt?: string | number | null;
   invoiced_amt?: string | number | null;
-  /** 服务端汇总的关联担保摘要：type:status,type:status */
+  /** 服务端汇总的关联担保摘要：type:有效状态:到期日,type:有效状态:到期日 */
   bond_summary?: string | null;
   sign_date?: string | null;
   start_date?: string | null;
@@ -53,6 +64,39 @@ interface SubContractRow {
   created_at?: string | null;
   updated_at?: string | null;
   [key: string]: any;
+}
+
+/** 分包单位名称快照提示：新建展示即将固化名称；编辑未换 ID 展示历史快照，换 ID 提示将更新 */
+function renderVendorSnapshotHint({
+  values,
+  record,
+  options,
+}: CrudFieldExtraContext) {
+  const selectedId = values.vendor_id;
+  const selected = options.find(
+    (item) => String(item.value) === String(selectedId),
+  );
+  if (!record) {
+    return selected ? (
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        即将固化名称：{String(selected.label)}
+      </Typography.Text>
+    ) : null;
+  }
+  const idChanged = String(selectedId ?? '') !== String(record.vendor_id ?? '');
+  if (idChanged) {
+    return (
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        分包单位已变更：{selected ? String(selected.label) : '-'}
+        ，保存后将更新合同名称快照
+      </Typography.Text>
+    );
+  }
+  return (
+    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      合同记录名称：{String(record.vendor_name ?? '') || '-'}（库内快照）
+    </Typography.Text>
+  );
 }
 
 const fields: CrudFieldConfig[] = [
@@ -70,7 +114,32 @@ const fields: CrudFieldConfig[] = [
     type: 'select',
     required: true,
     optionsUrl: '/api/options/main-contracts',
+    fillFromOption: { org_id: 'org_id' },
     span: 14,
+    // 已有付款/进项票/担保/附件时禁止更换所属总包（后端同口径返回 MAIN_CONTRACT_LOCKED）
+    disabledOnEdit: (record) => Boolean(record?.org_locked),
+    extra: (context) => {
+      const record = context.record;
+      if (record?.org_locked) {
+        return (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            该分包合同已有付款、进项票、担保或附件记录，不允许变更所属总包合同
+          </Typography.Text>
+        );
+      }
+      if (!record) return null;
+      const changed =
+        String(context.values.main_contract_id ?? '') !==
+        String(record.main_contract_id ?? '');
+      if (changed) {
+        return (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            所属总包已变更，保存后将同步新总包的签约主体及名称快照
+          </Typography.Text>
+        );
+      }
+      return null;
+    },
   },
   {
     name: 'type',
@@ -93,23 +162,51 @@ const fields: CrudFieldConfig[] = [
     label: '签约主体',
     type: 'select',
     required: true,
+    disabled: true,
     optionsUrl: '/api/options/orgs',
+    extra: (context) => {
+      const record = context.record;
+      if (!record) {
+        return (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            跟随所属总包合同自动回显
+          </Typography.Text>
+        );
+      }
+      const mainChanged =
+        String(context.values.main_contract_id ?? '') !==
+        String(record.main_contract_id ?? '');
+      if (mainChanged) {
+        return (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            所属总包已变更，保存后将同步新总包的签约主体名称快照
+          </Typography.Text>
+        );
+      }
+      return (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          合同记录名称：{String(record.org_name ?? '') || '-'}（库内快照）
+        </Typography.Text>
+      );
+    },
   },
   {
     name: 'vendor_id',
-    label: '分包/供应单位',
+    label: '分包单位',
     type: 'select',
     required: true,
     optionsUrl: '/api/options/companies',
+    extra: renderVendorSnapshotHint,
   },
   {
     name: 'contract_amt',
     label: '合同金额',
     type: 'decimal',
     required: true,
+    min: 0,
   },
   { name: 'sign_date', label: '签约日期', type: 'date' },
-  { name: 'settle_amt', label: '结算金额', type: 'decimal' },
+  { name: 'settle_amt', label: '结算金额', type: 'decimal', min: 0 },
   { name: 'settle_date', label: '结算日期', type: 'date' },
   {
     name: 'remarks',
@@ -140,18 +237,25 @@ const toolbarFilters: CrudToolbarFilter[] = [
   },
 ];
 
-/** 担保列图标：履约担保 / 民工担保 */
+/** 担保列图标：履约担保 / 民工担保 / 其他担保 */
 const BOND_ICONS: Record<string, ReactNode> = {
   performance: <SafetyCertificateOutlined />,
   migrant_worker: <TeamOutlined />,
+  other: <FileProtectOutlined />,
 };
 
 const SubContractPage: React.FC = () => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const { canEditModule } = useAuth();
+  const canEdit = canEditModule('sub');
   const { token } = theme.useToken();
   const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<SubContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<SubContractRow> | null>(null);
+  const bondLoadStateRef = useRef<BondLoadState>('ready');
+  const handleBondLoadStateChange = useCallback((state: BondLoadState) => {
+    bondLoadStateRef.current = state;
+  }, []);
   // 从单位管理「分包」数量跳转而来时，用单位名称预置关键字筛选
   const keyword = searchParams.get('keyword');
   const detailIdParam = searchParams.get('detailId');
@@ -196,19 +300,15 @@ const SubContractPage: React.FC = () => {
     if (!Number.isInteger(orgId) || orgId <= 0) {
       return;
     }
-    const { created: bondCount, failed } = await createSubContractBonds(
-      created.id,
-      orgId,
-      values,
-    );
-    if (failed > 0) {
-      message.warning(
-        bondCount > 0
-          ? `已创建 ${bondCount} 条担保约定，${failed} 条创建失败，请在担保管理中补充`
-          : '担保约定创建失败，请在担保管理中补充登记',
-      );
-    } else if (bondCount > 0) {
-      message.success(`已同步创建 ${bondCount} 条担保约定`);
+    const result = await createSubContractBonds(created.id, orgId, values);
+    const notice = describeBondCreateResult(result);
+    if (!notice) {
+      return;
+    }
+    if (notice.level === 'warning') {
+      message.warning(notice.text);
+    } else {
+      message.success(notice.text);
     }
   };
 
@@ -217,42 +317,29 @@ const SubContractPage: React.FC = () => {
     row: SubContractRow,
     values: Record<string, unknown>,
   ) => {
-    setDetail((prev) => (prev && prev.id === row.id ? row : prev));
+    const refreshDetail = () =>
+      setDetail((prev) => (prev && prev.id === row.id ? row : prev));
     const orgId = Number(row.org_id ?? values.org_id);
     if (!Number.isInteger(orgId) || orgId <= 0 || !row.id) {
+      refreshDetail();
       return;
     }
-    const { created, updated, deleted, failed } = await syncSubContractBonds(
-      row.id,
-      orgId,
-      values,
-    );
-    const parts: string[] = [];
-    if (created > 0) parts.push(`新增 ${created}`);
-    if (updated > 0) parts.push(`更新 ${updated}`);
-    if (deleted > 0) parts.push(`删除 ${deleted}`);
-    if (failed > 0) parts.push(`失败 ${failed}`);
-    if (parts.length === 0) {
+    const result = await syncSubContractBonds(row.id, orgId, values);
+    refreshDetail();
+    const notice = describeBondSyncResult(result);
+    if (!notice) {
       return;
     }
-    const text = `担保约定已同步（${parts.join('、')}）`;
-    if (failed > 0) {
-      message.warning(text);
+    if (notice.level === 'warning') {
+      message.warning(notice.text);
     } else {
-      message.success(text);
+      message.success(notice.text);
     }
   };
 
-  /** 解析 bond_summary（type:status,...）并渲染担保图标 + Tooltip 说明 */
+  /** 解析 bond_summary（type:有效状态:到期日）并渲染担保图标 + Tooltip 说明 */
   const renderBondIcons = (summary?: string | null) => {
-    const items = (summary ?? '')
-      .split(',')
-      .filter(Boolean)
-      .map((pair) => {
-        const [type, status = ''] = pair.split(':');
-        return { type, status };
-      })
-      .filter((item) => Boolean(item.type) && Boolean(BOND_ICONS[item.type]));
+    const items = parseBondSummary(summary);
     if (items.length === 0) {
       return '-';
     }
@@ -265,20 +352,20 @@ const SubContractPage: React.FC = () => {
           gap: 6,
         }}
       >
-        {items.map(({ type, status }) => {
+        {items.map((item) => {
+          const visual = bondVisual(item);
           const color =
-            status === 'in_force'
+            visual === 'active'
               ? token.colorSuccess
-              : status === 'expired'
-                ? token.colorError
-                : token.colorTextDisabled;
+              : visual === 'near_due'
+                ? token.colorWarning
+                : visual === 'expired'
+                  ? token.colorError
+                  : token.colorTextDisabled;
           return (
-            <Tooltip
-              key={type}
-              title={`${enumText(BOND_TYPE, type, type)} · ${enumText(BOND_STATUS, status, status || '-')}`}
-            >
+            <Tooltip key={item.type} title={bondItemText(item)}>
               <span style={{ display: 'inline-flex', color, fontSize: 16 }}>
-                {BOND_ICONS[type]}
+                {BOND_ICONS[item.type] ?? <FileProtectOutlined />}
               </span>
             </Tooltip>
           );
@@ -291,6 +378,43 @@ const SubContractPage: React.FC = () => {
     if (detail) {
       crudRef.current?.openEdit(detail);
     }
+  };
+
+  /** 更正合同对方前的强确认：已有下游单据时提示历史快照不会自动修改 */
+  const confirmCounterpartyChange = () =>
+    new Promise<boolean>((resolve) => {
+      modal.confirm({
+        title: '确认更正合同对方？',
+        content:
+          '该合同已有下游关联单据，更正合同对方不会自动修改历史收付款和发票中的抬头/收付款方快照，请确认是否继续。',
+        okText: '继续',
+        cancelText: '取消',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
+  const handleBeforeSubmit = async ({
+    record,
+    values,
+  }: {
+    record: SubContractRow | null;
+    values: Record<string, unknown>;
+  }) => {
+    if (bondLoadStateRef.current === 'loading') {
+      return '担保约定正在加载，请稍后保存';
+    }
+    if (bondLoadStateRef.current === 'error') {
+      return '担保约定加载失败，请先点击重试，成功后再保存';
+    }
+    if (
+      record?.has_doc_downstream &&
+      String(values.vendor_id ?? '') !== String(record.vendor_id ?? '')
+    ) {
+      const ok = await confirmCounterpartyChange();
+      if (!ok) return '已取消更正合同对方';
+    }
+    return null;
   };
 
   const handleDetailDelete = async () => {
@@ -317,14 +441,17 @@ const SubContractPage: React.FC = () => {
       dataIndex: 'contract_name',
       search: false,
       render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ padding: 0, textAlign: 'left', whiteSpace: 'normal' }}
-          onClick={() => setDetail(record)}
+        <Typography.Paragraph
+          ellipsis={{ rows: 2, tooltip: record.contract_name }}
+          style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
         >
-          {record.contract_name}
-        </Button>
+          <Typography.Link
+            title={record.contract_name}
+            onClick={() => setDetail(record)}
+          >
+            {record.contract_name}
+          </Typography.Link>
+        </Typography.Paragraph>
       ),
     },
     {
@@ -336,7 +463,7 @@ const SubContractPage: React.FC = () => {
       render: (_, record) => record.org_short_name || record.org_name || '-',
     },
     {
-      title: '分包/供应单位',
+      title: '分包单位',
       dataIndex: 'vendor_name',
       width: 230,
       search: false,
@@ -374,6 +501,7 @@ const SubContractPage: React.FC = () => {
       width: 110,
       search: false,
       align: 'right',
+      render: (_, record) => formatAmount(record.contract_amt),
     },
     {
       title: '结算金额',
@@ -381,7 +509,7 @@ const SubContractPage: React.FC = () => {
       width: 110,
       search: false,
       align: 'right',
-      render: (_, record) => record.settle_amt ?? '-',
+      render: (_, record) => formatAmount(record.settle_amt),
     },
     {
       title: '付款',
@@ -393,6 +521,8 @@ const SubContractPage: React.FC = () => {
         <AmountProgress
           amount={record.paid_amt}
           contractAmt={record.contract_amt}
+          settleAmt={record.settle_amt}
+          settleDate={record.settle_date}
         />
       ),
     },
@@ -406,6 +536,8 @@ const SubContractPage: React.FC = () => {
         <AmountProgress
           amount={record.invoiced_amt}
           contractAmt={record.contract_amt}
+          settleAmt={record.settle_amt}
+          settleDate={record.settle_date}
         />
       ),
     },
@@ -421,6 +553,7 @@ const SubContractPage: React.FC = () => {
         formMode="drawer"
         modalWidth={900}
         scrollX={1000}
+        tableSize="small"
         hideActionColumn
         toolbarFilters={toolbarFilters}
         initialFilters={initialFilters}
@@ -429,19 +562,25 @@ const SubContractPage: React.FC = () => {
           empty: '还没有分包合同，请先从总包合同页面创建',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         recordFiles={{ biz: 'sub' }}
         onUpdated={handleUpdated}
         onCreated={handleCreated}
+        beforeSubmit={handleBeforeSubmit}
         formExtra={({ record, form }) => (
-          <SubContractBondFields form={form} subContractId={record?.id} />
+          <SubContractBondFields
+            form={form}
+            subContractId={record?.id}
+            onLoadStateChange={handleBondLoadStateChange}
+          />
         )}
       />
       <SubContractDetailDrawer
         open={Boolean(detail)}
         record={detail}
         onClose={handleDetailClose}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
         onChanged={() => crudRef.current?.reload()}
       />
     </>

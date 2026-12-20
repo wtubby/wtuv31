@@ -1,5 +1,5 @@
 import type { TableProps } from 'antd';
-import { Button, Card, Modal, Table, Typography } from 'antd';
+import { Card, Modal, Table, Typography } from 'antd';
 import type { FC } from 'react';
 import { useMemo, useState } from 'react';
 import { enumText, LOG_ACTION } from '@/constants/enums';
@@ -210,9 +210,9 @@ const OperationLogPanel: FC<OperationLogPanelProps> = ({
       width: 90,
       render: (_, record) =>
         record.changes ? (
-          <Button type="link" size="small" onClick={() => setDetail(record)}>
+          <Typography.Link onClick={() => setDetail(record)}>
             查看
-          </Button>
+          </Typography.Link>
         ) : (
           '-'
         ),

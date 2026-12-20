@@ -1,5 +1,6 @@
 import type { TableProps } from 'antd';
-import { Card, Empty, Flex, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Flex, Table, Tag, Typography } from 'antd';
+import Decimal from 'decimal.js';
 import { useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import { formatCurrency, formatCurrencyOrDash } from '@/utils/format';
@@ -37,35 +38,55 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
 }) => {
   const [rows, setRows] = useState<InvoiceRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [current, setCurrent] = useState(1);
+  const [total, setTotal] = useState(0);
 
   const load = useCallback(async () => {
     if (!contractId) return;
     setLoading(true);
+    setLoadError(false);
     try {
-      const res = await request<{ success: boolean; data: InvoiceRow[] }>(
-        apiBase,
-        {
-          method: 'GET',
-          params: { current: 1, pageSize: 100, [filterKey]: contractId },
-        },
-      );
+      const res = await request<{
+        success: boolean;
+        data: InvoiceRow[];
+        total: number;
+      }>(apiBase, {
+        method: 'GET',
+        params: { current, pageSize: 10, [filterKey]: contractId },
+      });
       setRows(res.data ?? []);
+      setTotal(res.total ?? 0);
     } catch {
-      setRows([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
-  }, [apiBase, filterKey, contractId]);
+  }, [apiBase, filterKey, contractId, current]);
 
   useEffect(() => {
     void load();
   }, [load, refreshToken]);
 
-  const localNet = rows.reduce((acc, row) => acc + Number(row.inv_amt || 0), 0);
+  // 切换合同时回到第一页，避免沿用上一份数据的页码导致空页
+  useEffect(() => {
+    setCurrent(1);
+  }, [apiBase, filterKey, contractId]);
+
+  const localNet = rows
+    .reduce(
+      (acc, row) => acc.plus(new Decimal(row.inv_amt || 0)),
+      new Decimal(0),
+    )
+    .toNumber();
   const netText =
     netAmt === null || netAmt === undefined
       ? formatCurrency(localNet)
       : formatCurrencyOrDash(netAmt);
+  const netLabel =
+    (netAmt === null || netAmt === undefined) && total > rows.length
+      ? '本页净额小计'
+      : '净额小计';
 
   const columns: TableProps<InvoiceRow>['columns'] = [
     {
@@ -136,6 +157,17 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
     },
   ];
 
+  if (loadError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title="发票记录加载失败，请重试"
+        action={<Button onClick={() => void load()}>重试</Button>}
+      />
+    );
+  }
+
   return (
     <Card variant="borderless" styles={{ body: { padding: 16 } }}>
       <Flex
@@ -146,7 +178,7 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
         style={{ marginBottom: 12 }}
       >
         <Typography.Text type="secondary">
-          共 {rows.length} 张，净额小计：
+          共 {total} 张，{netLabel}：
           <Typography.Text strong>{netText}</Typography.Text>
           {pct !== null && pct !== undefined
             ? `（占核算基准 ${pct.toFixed(2)}%）`
@@ -160,9 +192,13 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
         dataSource={rows}
         columns={columns}
         scroll={{ x: 'max-content' }}
-        pagination={
-          rows.length > 10 ? { pageSize: 10, showSizeChanger: false } : false
-        }
+        pagination={{
+          current,
+          pageSize: 10,
+          total,
+          showSizeChanger: false,
+        }}
+        onChange={(pagination) => setCurrent(pagination.current ?? 1)}
         locale={{
           emptyText: (
             <Empty

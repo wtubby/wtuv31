@@ -1,8 +1,9 @@
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
-import type { FormInstance, FormRule } from 'antd';
+import type { FormInstance } from 'antd';
 import {
+  Alert,
   App,
   Button,
   Col,
@@ -20,101 +21,35 @@ import {
   Segmented,
   Select,
   Switch,
+  Tag,
 } from 'antd';
-import type { Dayjs } from 'dayjs';
-import dayjs from 'dayjs';
 import type { FC, ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RecordBiz } from '@/api/recordFiles';
 import { request } from '@/api/request';
 import RecordFilesField, {
   type RecordFilesFieldApi,
 } from '../RecordFilesField';
+import {
+  buildRules,
+  findFieldOptions,
+  initialKeywordInputs,
+  normalizeInitialFilters,
+  resolveTemplateUrl,
+  toFormValue,
+  toPayloadValue,
+} from './fieldUtils';
+import type { CrudFieldConfig, CrudOption, CrudToolbarFilter } from './types';
 
-export interface CrudOption {
-  label: string;
-  value: string | number;
-  [key: string]: unknown;
-}
-
-export type CrudFieldType =
-  | 'text'
-  | 'textarea'
-  | 'number'
-  | 'decimal'
-  | 'date'
-  | 'select'
-  | 'radio'
-  | 'segmented'
-  | 'switch'
-  | 'display';
-
-export interface CrudFieldConfig {
-  name: string;
-  label: string;
-  type: CrudFieldType;
-  required?: boolean;
-  /** 静态选项（与 optionsUrl 二选一） */
-  options?: CrudOption[];
-  /** 动态选项接口，如 /api/options/orgs */
-  optionsUrl?: string;
-  placeholder?: string;
-  maxLength?: number;
-  defaultValue?: string | number | null;
-  precision?: number;
-  /**
-   * 数值型字段禁止录入 0（发票金额等业务上不允许 0 的字段）。
-   * 注意：与负数兼容，不要用 InputNumber 的 min 表达“不等于 0”。
-   */
-  forbidZero?: boolean;
-  /** 栅格宽度（1-24），默认 12 */
-  span?: number;
-  /** 编辑时禁用（例如主键类字段） */
-  disabledOnEdit?: boolean;
-  /**
-   * 仅 type='display' 时使用：值取自表单另一字段的选中项属性（只读展示、不提交）。
-   * textKey 缺省为选项的 label。
-   */
-  displayFrom?: { field: string; textKey?: string };
-  /**
-   * 动态选项接口模板，如 /api/options/org-accounts/{main_contract_id}；
-   * 占位字段为空时不请求。
-   */
-  optionsUrlTemplate?: string;
-  /** 选择该字段选项后，把选项上的附加属性写入表单其它字段：{ 目标字段: 选项属性名 } */
-  fillFromOption?: Record<string, string>;
-  /** 该字段变化时需要清空的其它表单字段 */
-  clearOnChange?: string[];
-  /** 仅用于辅助填充，不随表单提交 */
-  notSubmit?: boolean;
-  /** type='radio' 或 'segmented' 时：控件撑满父容器宽度 */
-  block?: boolean;
-  /** type='radio' 时：选项样式，button 为按钮样式 */
-  optionType?: 'default' | 'button';
-  /** type='radio' 且 optionType='button' 时：按钮风格 */
-  buttonStyle?: 'outline' | 'solid';
-  /** type='switch' 时：开/关对应的提交值（默认 true/false） */
-  switchCheckedValue?: string | number | boolean;
-  switchUncheckedValue?: string | number | boolean;
-  /** type='switch' 时：开关内文案 */
-  checkedText?: string;
-  uncheckedText?: string;
-  /** type='radio' 时：收窄按钮选项的水平内边距（用于窄列并排场景） */
-  compact?: boolean;
-  /**
-   * type='select' 时：按当前选中项在选择控件右侧渲染附加内容（如担保状态图标）；
-   * 未选中或已清空时传 null。渲染在 Form.Item 之外，不影响 value/onChange 注入。
-   */
-  suffix?: (option: CrudOption | null) => ReactNode;
-  /** type='select' 时：用户选择/清空选项后的即时提示，返回 null 不提示 */
-  onChangeNotice?: (option: CrudOption | null) => CrudChangeNotice | null;
-}
-
-/** select 字段 onChangeNotice 的即时提示结构 */
-export interface CrudChangeNotice {
-  type: 'success' | 'info' | 'warning' | 'error';
-  content: string;
-}
+export type {
+  CrudChangeNotice,
+  CrudFieldConfig,
+  CrudFieldExtraContext,
+  CrudFieldType,
+  CrudOption,
+  CrudToolbarFilter,
+  CrudToolbarFilterOption,
+} from './types';
 
 export interface CrudPageApi<T> {
   openCreate: () => void;
@@ -124,41 +59,6 @@ export interface CrudPageApi<T> {
   /** 重新加载列表（供详情抽屉等外部入口在数据变更后刷新） */
   reload: () => void;
 }
-
-export interface CrudToolbarFilterOption {
-  label: string;
-  value: string;
-}
-
-/**
- * 工具栏内联筛选配置（传入 toolbarFilters 后隐藏 ProTable 顶部搜索表单）：
- * - segmented：分段选择，首项为「全部」用于清空筛选
- * - select：下拉筛选
- * - keyword：搜索框，输入后防抖自动查询
- */
-export type CrudToolbarFilter =
-  | {
-      type: 'segmented';
-      /** 查询字段名（与列表 request 参数同名） */
-      name: string;
-      options: CrudToolbarFilterOption[];
-      /** 「全部」项文案，点击表示不筛选，默认「全部」 */
-      allLabel?: string;
-    }
-  | {
-      type: 'select';
-      name: string;
-      options: CrudToolbarFilterOption[];
-      placeholder?: string;
-      width?: number;
-    }
-  | {
-      type: 'keyword';
-      name: string;
-      placeholder?: string;
-      width?: number;
-      debounceMs?: number;
-    };
 
 export interface CrudPageProps<T extends Record<string, unknown>> {
   /** 模块中文名，用于标题与提示 */
@@ -178,6 +78,8 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   scrollX?: number;
   /** 表格分页默认每页条数，默认 10 */
   pageSize?: number;
+  /** 固定表格密度；设置后隐藏工具栏密度切换 */
+  tableSize?: 'large' | 'middle' | 'small';
   /** 列表查询固定附加参数（如按合同过滤），不会被表格筛选覆盖 */
   baseParams?: Record<string, unknown>;
   /** 新建/编辑弹窗是否用两列布局，默认 true */
@@ -190,6 +92,13 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   apiRef?: { current: CrudPageApi<T> | null };
   /** 隐藏操作列（操作入口放到详情等其它地方时使用），默认 false */
   hideActionColumn?: boolean;
+  /** 是否允许新建、编辑、删除与附件写入，默认 true */
+  canEdit?: boolean;
+  /** 保存前业务守卫；返回错误文案时阻止提交 */
+  beforeSubmit?: (context: {
+    record: T | null;
+    values: Record<string, unknown>;
+  }) => string | null | Promise<string | null>;
   /** 编辑保存成功后回调（返回最新记录与表单全部值，可用于同步关联数据） */
   onUpdated?: (
     record: T,
@@ -223,8 +132,6 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   emptyText?: { filtered: string; empty: string };
 }
 
-type FieldValue = unknown;
-
 interface DisplayFieldProps {
   field: CrudFieldConfig;
   form: FormInstance;
@@ -250,152 +157,65 @@ const DisplayField: FC<DisplayFieldProps> = ({ field, form, options }) => {
   );
 };
 
-function buildRules(field: CrudFieldConfig): FormRule[] {
-  if (field.type === 'display' || field.type === 'switch') {
-    return [];
+/** 字段变化时需要清空的关联字段值 */
+function collectClearedValues(field: CrudFieldConfig): Record<string, unknown> {
+  const cleared: Record<string, unknown> = {};
+  for (const target of field.clearOnChange ?? []) {
+    cleared[target] = undefined;
   }
-  const rules: FormRule[] = [];
-  if (field.required) {
-    const isText = field.type === 'text' || field.type === 'textarea';
-    rules.push(
-      isText
-        ? { required: true, whitespace: true, message: `请填写${field.label}` }
-        : { required: true, message: `请选择${field.label}` },
-    );
-  }
-  if (field.forbidZero) {
-    rules.push({
-      validator: (_rule: unknown, value: unknown) => {
-        if (value === undefined || value === null || value === '') {
-          return Promise.resolve();
-        }
-        return Number(value) === 0
-          ? Promise.reject(new Error(`${field.label}不能为 0`))
-          : Promise.resolve();
-      },
-    });
-  }
-  return rules;
+  return cleared;
 }
 
-function toFormValue(field: CrudFieldConfig, raw: FieldValue): FieldValue {
-  if (field.type === 'switch') {
-    const checkedValue = field.switchCheckedValue ?? true;
-    const rawText = raw === undefined || raw === null ? '' : String(raw);
-    if (typeof checkedValue === 'boolean') {
-      return raw === true || raw === 1 || rawText === '1' || rawText === 'true';
-    }
-    return rawText === String(checkedValue);
-  }
-  if (raw === undefined || raw === null || raw === '') {
-    return undefined;
-  }
-  if (field.type === 'date') {
-    return dayjs(String(raw));
-  }
-  if (field.type === 'radio' || field.type === 'segmented') {
-    // 编辑回显时按值匹配选项（兼容接口返回 decimal 字符串如 "6.00"）
-    const rawText = String(raw);
-    const matched = (field.options ?? []).find(
-      (opt) =>
-        String(opt.value) === rawText ||
-        (Number.isFinite(Number(raw)) &&
-          Number.isFinite(Number(opt.value)) &&
-          Number(opt.value) === Number(raw)),
-    );
-    return matched ? matched.value : raw;
-  }
-  return raw;
-}
-
-function toPayloadValue(field: CrudFieldConfig, raw: FieldValue): unknown {
-  if (field.type === 'switch') {
-    const checked = raw === true || raw === 1 || raw === '1' || raw === 'true';
-    return checked
-      ? (field.switchCheckedValue ?? true)
-      : (field.switchUncheckedValue ?? false);
-  }
-  if (field.type === 'date') {
-    if (!raw) return null;
-    if (dayjs.isDayjs(raw)) return (raw as Dayjs).format('YYYY-MM-DD');
-    return String(raw);
-  }
-  if (field.type === 'number' || field.type === 'decimal') {
-    if (raw === undefined || raw === null || raw === '') return null;
-    const num = Number(raw);
-    return Number.isFinite(num) ? num : null;
-  }
-  if (field.type === 'select') {
-    return raw === undefined ? null : raw;
-  }
-  if (field.type === 'radio' || field.type === 'segmented') {
-    return raw === undefined ? null : raw;
-  }
-  return raw === undefined || raw === null ? '' : String(raw);
-}
-
-/** 替换选项接口模板中的 {field} 占位；任一占位字段为空则返回 null（不请求） */
-function resolveTemplateUrl(
-  template: string,
-  values: Record<string, unknown>,
-): string | null {
-  let missing = false;
-  const url = template.replace(/\{(\w+)\}/g, (_match, name: string) => {
-    const value = values[name];
-    if (value === undefined || value === null || value === '') {
-      missing = true;
-      return '';
-    }
-    return encodeURIComponent(String(value));
-  });
-  return missing ? null : url;
-}
-
-/** 取字段当前可用的选项列表（静态 / 固定接口 / 依赖表单值的接口模板） */
-function findFieldOptions(
+/** 当前选中项对应的选项（未选中或已清空返回 null） */
+function findSelectedOption(
   field: CrudFieldConfig,
+  selected: unknown,
   values: Record<string, unknown>,
   optionsMap: Record<string, CrudOption[]>,
-): CrudOption[] {
-  if (field.options) {
-    return field.options;
+): CrudOption | null {
+  if (selected === undefined || selected === null || selected === '') {
+    return null;
   }
-  let url: string | null = null;
-  if (field.optionsUrl) {
-    url = field.optionsUrl;
-  } else if (field.optionsUrlTemplate) {
-    url = resolveTemplateUrl(field.optionsUrlTemplate, values);
-  }
-  return url ? (optionsMap[url] ?? []) : [];
+  const options = findFieldOptions(field, values, optionsMap);
+  return (
+    options.find((item) => String(item.value) === String(selected)) ?? null
+  );
 }
 
-/** 过滤空值的工具栏初始筛选 */
-function normalizeInitialFilters(
-  input?: Record<string, unknown>,
-): Record<string, unknown> {
-  const initial: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(input ?? {})) {
-    if (value !== undefined && value !== null && value !== '') {
-      initial[key] = value;
-    }
+/**
+ * 选项附加属性回填：把选中项上的属性写入其它字段。
+ * 先识别发票后选合同时以 OCR 结果为准，不覆盖，并记录双方差异稍后提示。
+ */
+function collectFilledValues(
+  field: CrudFieldConfig,
+  matched: CrudOption | null,
+  ocrFields: Set<string>,
+  currentValues: Record<string, unknown>,
+  fields: CrudFieldConfig[],
+): { values: Record<string, unknown>; conflicts: string[] } {
+  const values: Record<string, unknown> = {};
+  const conflicts: string[] = [];
+  if (!matched || !field.fillFromOption) {
+    return { values, conflicts };
   }
-  return initial;
-}
-
-/** 按初始筛选值解析 keyword 输入框的回显内容 */
-function initialKeywordInputs(
-  toolbarFilters: CrudToolbarFilter[] | undefined,
-  values: Record<string, unknown>,
-): Record<string, string> {
-  const inputs: Record<string, string> = {};
-  for (const filter of toolbarFilters ?? []) {
-    if (filter.type !== 'keyword') continue;
-    const value = values[filter.name];
-    if (value !== undefined && value !== null) {
-      inputs[filter.name] = String(value);
+  for (const [target, optionKey] of Object.entries(field.fillFromOption)) {
+    const rawValue = matched[optionKey];
+    const value = rawValue === undefined || rawValue === null ? '' : rawValue;
+    if (ocrFields.has(target)) {
+      const currentText = String(currentValues[target] ?? '').trim();
+      const nextText = String(value).trim();
+      if (currentText && nextText && currentText !== nextText) {
+        const targetLabel =
+          fields.find((item) => item.name === target)?.label ?? target;
+        conflicts.push(
+          `${targetLabel}：保留识别值「${currentText}」，合同带出「${nextText}」`,
+        );
+      }
+      continue;
     }
+    values[target] = value;
   }
-  return inputs;
+  return { values, conflicts };
 }
 
 function CrudPage<T extends Record<string, unknown>>({
@@ -411,11 +231,14 @@ function CrudPage<T extends Record<string, unknown>>({
   formLabelWidth = 120,
   scrollX,
   pageSize = 10,
+  tableSize,
   twoColumn = true,
   extraActions,
   actionColumnWidth = 130,
   apiRef,
   hideActionColumn = false,
+  canEdit = true,
+  beforeSubmit,
   onUpdated,
   onCreated,
   formExtra,
@@ -425,17 +248,32 @@ function CrudPage<T extends Record<string, unknown>>({
   initialFilters,
   emptyText,
 }: CrudPageProps<T>) {
-  const { message, notification } = App.useApp();
+  const { message, modal, notification } = App.useApp();
+  const formId = useId();
   const actionRef = useRef<ActionType | null>(null);
+  const submitLockRef = useRef(false);
   const recordFilesRef = useRef<RecordFilesFieldApi | null>(null);
   /**
    * 由发票 OCR 回填的字段集合：原则以 OCR 为准，
    * 先识别后选合同时保留 OCR 值不覆盖并提示差异；用户手工改动该字段后解除标记。
    */
   const ocrFieldsRef = useRef<Set<string>>(new Set());
+  /**
+   * 已提示过的「字段:值」组合：编辑抽屉首次打开与用户手动切换选项时共用，
+   * 避免同一条提示重复弹出。
+   */
+  const noticeShownRef = useRef<Set<string>>(new Set());
+  const [ocrFilledFields, setOcrFilledFields] = useState<Set<string>>(
+    new Set(),
+  );
   const [optionsMap, setOptionsMap] = useState<Record<string, CrudOption[]>>(
     {},
   );
+  const [optionsErrors, setOptionsErrors] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsReloadToken, setOptionsReloadToken] = useState(0);
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<T | null>(null);
@@ -571,40 +409,69 @@ function CrudPage<T extends Record<string, unknown>>({
   useEffect(() => {
     if (!optionsKey) return;
     let cancelled = false;
-    for (const url of optionsUrls) {
+    setOptionsLoading(true);
+    const requests = optionsUrls.map((url) =>
       request<{ success: boolean; data: CrudOption[] }>(url, {
         method: 'GET',
       })
         .then((res) => {
           if (cancelled) return;
           setOptionsMap((prev) => ({ ...prev, [url]: res.data ?? [] }));
+          setOptionsErrors((prev) => ({ ...prev, [url]: false }));
         })
-        .catch(() => {});
-    }
+        .catch(() => {
+          if (!cancelled) {
+            setOptionsErrors((prev) => ({ ...prev, [url]: true }));
+          }
+        }),
+    );
+    void Promise.all(requests).finally(() => {
+      if (!cancelled) setOptionsLoading(false);
+    });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionsKey]);
+  }, [optionsKey, optionsReloadToken]);
+  const hasOptionsError = Object.values(optionsErrors).some(Boolean);
 
   const openCreate = () => {
+    if (!canEdit) return;
     setEditing(null);
     setModalOpen(true);
   };
 
   const openEdit = (record: T) => {
+    if (!canEdit) return;
     setEditing(record);
     setModalOpen(true);
   };
 
   const closeModal = () => {
-    setModalOpen(false);
+    if (saving) return;
+    const hasPendingFiles =
+      (recordFilesRef.current?.getPendingCount() ?? 0) > 0;
+    if (!form.isFieldsTouched() && !hasPendingFiles) {
+      setModalOpen(false);
+      return;
+    }
+    modal.confirm({
+      title: '放弃未保存的修改？',
+      content: hasPendingFiles
+        ? '当前表单和暂存附件尚未保存，关闭后这些内容将丢失。'
+        : '当前表单有尚未保存的修改，关闭后这些内容将丢失。',
+      okText: '放弃修改',
+      cancelText: '继续编辑',
+      okButtonProps: { danger: true },
+      onOk: () => setModalOpen(false),
+    });
   };
 
   const buildInitialValues = (row: T | null) => {
     const values: Record<string, unknown> = {};
     for (const field of fields) {
       if (field.type === 'display') continue;
+      if (field.editOnly && !row) continue;
       const raw = row
         ? row[field.name]
         : field.defaultValue !== undefined
@@ -625,8 +492,50 @@ function CrudPage<T extends Record<string, unknown>>({
     form.resetFields();
     form.setFieldsValue(initialValues);
     ocrFieldsRef.current = new Set();
+    // 每次打开抽屉都重置提示记录，让编辑态的补提示可以重新触发一次
+    noticeShownRef.current = new Set();
+    setOcrFilledFields(new Set());
     setFormValues(initialValues);
   }, [modalOpen, editing, form]);
+
+  /**
+   * 编辑抽屉打开后按已保存的值补一次 onChangeNotice 提示：
+   * 表单回填走 setFieldsValue，不会触发 select 的 onChange，
+   * 因此不主动补提示的话，编辑态看不到已选合同的异常提示（如担保过期）。
+   * 选项尚未加载完成时跳过，等 optionsMap 更新后再补。
+   */
+  useEffect(() => {
+    if (!modalOpen || !editing) {
+      return;
+    }
+    for (const field of fields) {
+      if (field.type !== 'select' || !field.onChangeNotice) {
+        continue;
+      }
+      const value = form.getFieldValue(field.name);
+      if (value === undefined || value === null || value === '') {
+        continue;
+      }
+      const matched = findSelectedOption(
+        field,
+        value,
+        form.getFieldsValue(),
+        optionsMap,
+      );
+      if (!matched) {
+        continue;
+      }
+      const noticeKey = `${field.name}:${String(value)}`;
+      if (noticeShownRef.current.has(noticeKey)) {
+        continue;
+      }
+      noticeShownRef.current.add(noticeKey);
+      const notice = field.onChangeNotice(matched);
+      if (notice) {
+        message[notice.type](notice.content);
+      }
+    }
+  }, [modalOpen, editing, optionsMap, fields, form, message]);
 
   /** 字段联动：选中选项带出其它字段、字段变化时清空关联字段 */
   const handleValuesChange = (
@@ -634,63 +543,48 @@ function CrudPage<T extends Record<string, unknown>>({
     allValues: Record<string, unknown>,
   ) => {
     // 用户直接改动了 OCR 回填字段，视为放弃该字段的识别结果，后续选合同可正常带出覆盖
-    for (const name of Object.keys(changed)) {
+    const changedNames = Object.keys(changed);
+    for (const name of changedNames) {
       ocrFieldsRef.current.delete(name);
     }
+    setOcrFilledFields((prev) => {
+      if (!changedNames.some((name) => prev.has(name))) return prev;
+      const next = new Set(prev);
+      for (const name of changedNames) next.delete(name);
+      return next;
+    });
     let extra: Record<string, unknown> | null = null;
     const ocrConflicts: string[] = [];
     for (const field of fields) {
       if (!Object.hasOwn(changed, field.name)) {
         continue;
       }
-      if (field.clearOnChange?.length) {
-        extra = extra ?? {};
-        for (const target of field.clearOnChange) {
-          extra[target] = undefined;
-        }
+      const cleared = collectClearedValues(field);
+      if (Object.keys(cleared).length > 0) {
+        extra = { ...(extra ?? {}), ...cleared };
       }
-      if (field.fillFromOption) {
-        const selected = changed[field.name];
-        if (selected !== undefined && selected !== null && selected !== '') {
-          const options = findFieldOptions(field, allValues, optionsMap);
-          const matched = options.find(
-            (item) => String(item.value) === String(selected),
-          );
-          if (matched) {
-            extra = extra ?? {};
-            for (const [target, optionKey] of Object.entries(
-              field.fillFromOption,
-            )) {
-              const rawValue = matched[optionKey];
-              const value =
-                rawValue === undefined || rawValue === null ? '' : rawValue;
-              // 先识别发票后选合同：以 OCR 结果为准，不覆盖，记录双方差异稍后提示
-              if (ocrFieldsRef.current.has(target)) {
-                const currentText = String(allValues[target] ?? '').trim();
-                const nextText = String(value).trim();
-                if (currentText && nextText && currentText !== nextText) {
-                  const targetLabel =
-                    fields.find((item) => item.name === target)?.label ??
-                    target;
-                  ocrConflicts.push(
-                    `${targetLabel}：保留识别值「${currentText}」，合同带出「${nextText}」`,
-                  );
-                }
-                continue;
-              }
-              extra[target] = value;
-            }
-          }
-        }
+      const matched = findSelectedOption(
+        field,
+        changed[field.name],
+        allValues,
+        optionsMap,
+      );
+      const filled = collectFilledValues(
+        field,
+        matched,
+        ocrFieldsRef.current,
+        allValues,
+        fields,
+      );
+      if (Object.keys(filled.values).length > 0) {
+        extra = { ...(extra ?? {}), ...filled.values };
       }
+      ocrConflicts.push(...filled.conflicts);
       if (field.type === 'select' && field.onChangeNotice) {
-        const selected = changed[field.name];
-        const matched =
-          selected === undefined || selected === null || selected === ''
-            ? null
-            : (findFieldOptions(field, allValues, optionsMap).find(
-                (item) => String(item.value) === String(selected),
-              ) ?? null);
+        // 记录已提示的组合，避免后续选项刷新时对同一取值重复提示
+        noticeShownRef.current.add(
+          `${field.name}:${String(changed[field.name])}`,
+        );
         const notice = field.onChangeNotice(matched);
         if (notice) {
           message[notice.type](notice.content);
@@ -717,21 +611,31 @@ function CrudPage<T extends Record<string, unknown>>({
     setFormValues(nextValues);
   };
 
-  const handleSubmit = async () => {
-    let values: Record<string, unknown>;
-    try {
-      values = (await form.validateFields()) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    const payload: Record<string, unknown> = {};
-    for (const field of fields) {
-      if (field.type === 'display' || field.notSubmit) continue;
-      payload[field.name] = toPayloadValue(field, values[field.name]);
-    }
-
+  const handleSubmit = async (values: Record<string, unknown>) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setSaving(true);
     try {
+      let guardMessage: string | null = null;
+      try {
+        guardMessage =
+          (await beforeSubmit?.({ record: editing, values })) ?? null;
+      } catch {
+        message.warning('保存前校验失败，请稍后重试');
+        return;
+      }
+      if (guardMessage) {
+        message.warning(guardMessage);
+        return;
+      }
+      const payload: Record<string, unknown> = {};
+      for (const field of fields) {
+        if (field.type === 'display' || field.notSubmit) continue;
+        if (field.editOnly && !editing) continue;
+        if (field.submitWhen && !field.submitWhen(values)) continue;
+        payload[field.name] = toPayloadValue(field, values[field.name]);
+      }
+
       let savedRecord: T | null = null;
       const id = editing?.[rowKey];
       if (editing && id !== undefined && id !== null) {
@@ -781,11 +685,13 @@ function CrudPage<T extends Record<string, unknown>>({
     } catch {
       // 错误提示由 request errorHandler 统一处理
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async (record: T): Promise<boolean> => {
+    if (!canEdit) return false;
     const id = record[rowKey];
     try {
       const params =
@@ -849,9 +755,23 @@ function CrudPage<T extends Record<string, unknown>>({
     ],
   };
 
-  const tableColumns: ProColumns<T>[] = hideActionColumn
-    ? [...columns]
-    : [...columns, actionColumn];
+  const tableColumns: ProColumns<T>[] =
+    hideActionColumn || !canEdit ? [...columns] : [...columns, actionColumn];
+
+  /** 字段是否只读：readOnly 可传函数按当前表单值动态判定 */
+  const isReadOnly = (field: CrudFieldConfig): boolean =>
+    typeof field.readOnly === 'function'
+      ? Boolean(field.readOnly(formValues))
+      : Boolean(field.readOnly);
+
+  /** 字段是否禁用：disabled 静态，disabledOnEdit 可按编辑记录动态判定 */
+  const isDisabled = (field: CrudFieldConfig): boolean => {
+    if (field.disabled) return true;
+    if (!editing || !field.disabledOnEdit) return false;
+    return typeof field.disabledOnEdit === 'function'
+      ? Boolean(field.disabledOnEdit(editing as Record<string, unknown> | null))
+      : field.disabledOnEdit;
+  };
 
   const renderControl = (field: CrudFieldConfig) => {
     switch (field.type) {
@@ -862,6 +782,7 @@ function CrudPage<T extends Record<string, unknown>>({
             maxLength={field.maxLength}
             placeholder={field.placeholder}
             showCount={Boolean(field.maxLength)}
+            readOnly={isReadOnly(field)}
           />
         );
       case 'number':
@@ -870,6 +791,8 @@ function CrudPage<T extends Record<string, unknown>>({
           <InputNumber
             controls={false}
             style={{ width: '100%' }}
+            min={field.min}
+            max={field.max}
             precision={
               field.precision ?? (field.type === 'number' ? 0 : undefined)
             }
@@ -885,10 +808,12 @@ function CrudPage<T extends Record<string, unknown>>({
         );
       case 'select': {
         const options = findFieldOptions(field, formValues, optionsMap);
+        const disabled = isDisabled(field);
         return (
           <Select
             options={options}
-            allowClear
+            allowClear={!disabled}
+            disabled={disabled}
             showSearch={{ optionFilterProp: 'label' }}
             placeholder={field.placeholder ?? `请选择${field.label}`}
           />
@@ -921,6 +846,7 @@ function CrudPage<T extends Record<string, unknown>>({
           <Input
             maxLength={field.maxLength}
             placeholder={field.placeholder ?? `请输入${field.label}`}
+            readOnly={isReadOnly(field)}
           />
         );
     }
@@ -940,13 +866,71 @@ function CrudPage<T extends Record<string, unknown>>({
     return field.suffix(selected);
   };
 
+  /** 字段级 extra：合并 OCR 标签与字段配置的动态辅助说明 */
+  const renderFieldExtra = (field: CrudFieldConfig): ReactNode => {
+    const ocrNode = ocrFilledFields.has(field.name) ? (
+      <Tag color="success">已识别，请核对</Tag>
+    ) : null;
+    const customNode =
+      typeof field.extra === 'function'
+        ? field.extra({
+            values: formValues,
+            record: editing as Record<string, unknown> | null,
+            options: findFieldOptions(field, formValues, optionsMap),
+          })
+        : field.extra;
+    if (!ocrNode && !customNode) return undefined;
+    if (ocrNode && customNode) {
+      return (
+        <Flex vertical gap={2}>
+          {ocrNode}
+          {customNode}
+        </Flex>
+      );
+    }
+    return customNode ?? ocrNode ?? undefined;
+  };
+
   const currentKey = editing ? String(editing[rowKey]) : 'new';
   const colSpan = (field: CrudFieldConfig) =>
     field.span ?? (twoColumn ? 12 : 24);
   const formTitle = editing ? `编辑${title}` : `新建${title}`;
   const isHorizontal = formLayout === 'horizontal';
+  const recordFilesContent = recordFiles ? (
+    <div
+      style={{
+        marginTop: recordFiles.enableOcr ? 0 : 16,
+        marginBottom: recordFiles.enableOcr ? 16 : 0,
+      }}
+    >
+      <RecordFilesField
+        ref={recordFilesRef}
+        biz={recordFiles.biz}
+        enableOcr={recordFiles.enableOcr}
+        readOnly={!canEdit}
+        recordId={
+          editing && editing[rowKey] !== undefined && editing[rowKey] !== null
+            ? Number(editing[rowKey])
+            : null
+        }
+        form={form}
+        deferUpload
+        onOcrApplied={(names) => {
+          for (const name of names) {
+            ocrFieldsRef.current.add(name);
+          }
+          setOcrFilledFields((prev) => {
+            const next = new Set(prev);
+            for (const name of names) next.add(name);
+            return next;
+          });
+        }}
+      />
+    </div>
+  ) : null;
   const formContent = (
     <Form
+      id={formId}
       key={currentKey}
       form={form}
       layout={formLayout}
@@ -954,15 +938,46 @@ function CrudPage<T extends Record<string, unknown>>({
       wrapperCol={isHorizontal ? { flex: '1 1 0' } : undefined}
       preserve={false}
       initialValues={buildInitialValues(editing)}
+      scrollToFirstError
+      onFinish={handleSubmit}
       onValuesChange={handleValuesChange}
     >
+      {hasOptionsError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="部分选项加载失败，已保留可用内容，请重试"
+          style={{ marginBottom: 16 }}
+          action={
+            <Button
+              size="small"
+              loading={optionsLoading}
+              onClick={() => setOptionsReloadToken((prev) => prev + 1)}
+            >
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {recordFiles?.enableOcr ? recordFilesContent : null}
       <Row gutter={16}>
         {fields.map((field) => {
+          if (field.editOnly && !editing) return null;
           const item = (
             <Form.Item
               name={field.type === 'display' ? undefined : field.name}
               label={field.label}
+              extra={renderFieldExtra(field)}
               rules={buildRules(field)}
+              dependencies={
+                // display 字段没有 name，antd v6 下设置 dependencies 会导致 children 不渲染
+                field.type === 'display'
+                  ? undefined
+                  : [
+                      ...(field.dependencies ?? []),
+                      ...(field.notBefore ? [field.notBefore.field] : []),
+                    ]
+              }
               valuePropName={field.type === 'switch' ? 'checked' : undefined}
             >
               {renderControl(field)}
@@ -1000,29 +1015,7 @@ function CrudPage<T extends Record<string, unknown>>({
         })}
       </Row>
       {formExtra ? formExtra({ record: editing, form }) : null}
-      {recordFiles ? (
-        <div style={{ marginTop: 16 }}>
-          <RecordFilesField
-            ref={recordFilesRef}
-            biz={recordFiles.biz}
-            enableOcr={recordFiles.enableOcr}
-            recordId={
-              editing &&
-              editing[rowKey] !== undefined &&
-              editing[rowKey] !== null
-                ? Number(editing[rowKey])
-                : null
-            }
-            form={form}
-            deferUpload
-            onOcrApplied={(names) => {
-              for (const name of names) {
-                ocrFieldsRef.current.add(name);
-              }
-            }}
-          />
-        </div>
-      ) : null}
+      {!recordFiles?.enableOcr ? recordFilesContent : null}
     </Form>
   );
 
@@ -1032,6 +1025,8 @@ function CrudPage<T extends Record<string, unknown>>({
         headerTitle={title}
         actionRef={actionRef}
         rowKey={rowKey}
+        size={tableSize}
+        options={tableSize ? { density: false } : undefined}
         scroll={scrollX ? { x: scrollX } : undefined}
         pagination={{ defaultPageSize: pageSize }}
         search={hasToolbarFilters ? false : { labelWidth: 'auto' }}
@@ -1085,16 +1080,20 @@ function CrudPage<T extends Record<string, unknown>>({
             success: res.success,
           };
         }}
-        toolBarRender={() => [
-          <Button
-            key="create"
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreate}
-          >
-            新建{title}
-          </Button>,
-        ]}
+        toolBarRender={() =>
+          canEdit
+            ? [
+                <Button
+                  key="create"
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={openCreate}
+                >
+                  新建{title}
+                </Button>,
+              ]
+            : []
+        }
       />
       {formMode === 'drawer' ? (
         <Drawer
@@ -1106,7 +1105,12 @@ function CrudPage<T extends Record<string, unknown>>({
           footer={
             <Flex justify="flex-end" gap={8}>
               <Button onClick={closeModal}>取消</Button>
-              <Button type="primary" loading={saving} onClick={handleSubmit}>
+              <Button
+                type="primary"
+                htmlType="submit"
+                form={formId}
+                loading={saving}
+              >
                 保存
               </Button>
             </Flex>
@@ -1121,8 +1125,8 @@ function CrudPage<T extends Record<string, unknown>>({
           open={modalOpen}
           width={modalWidth}
           onCancel={closeModal}
-          onOk={handleSubmit}
           confirmLoading={saving}
+          okButtonProps={{ htmlType: 'submit', form: formId }}
           okText="保存"
           cancelText="取消"
           destroyOnHidden

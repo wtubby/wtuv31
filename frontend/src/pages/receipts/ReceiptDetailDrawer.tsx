@@ -8,6 +8,7 @@ export type ReceiptDetailRecord = CashRecordDetail;
 export interface ReceiptDetailDrawerProps {
   open: boolean;
   record: ReceiptDetailRecord | null;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;

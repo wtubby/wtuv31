@@ -2,12 +2,24 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { App as AntdApp, ConfigProvider, Form } from 'antd';
 import React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SubContractBondFields } from './SubContractBondFields';
+import {
+  createBond,
+  deleteBond,
+  listBondsBySubContract,
+  updateBond,
+} from '@/api/bonds';
+import {
+  SubContractBondFields,
+  syncSubContractBonds,
+} from './SubContractBondFields';
 
 vi.mock('@/api/bonds', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/bonds')>();
   return {
     ...actual,
+    createBond: vi.fn(),
+    updateBond: vi.fn(),
+    deleteBond: vi.fn(),
     listBondsBySubContract: vi.fn(() =>
       Promise.resolve([
         {
@@ -94,5 +106,43 @@ describe('SubContractBondFields 编辑态回填', () => {
       '.ant-segmented-item-selected',
     ) as HTMLElement | null;
     expect(selectedForm?.textContent).toBe('保函');
+  });
+
+  it('担保现况查询失败时应中止同步且不执行任何写入', async () => {
+    vi.mocked(listBondsBySubContract).mockRejectedValueOnce(
+      new Error('network error'),
+    );
+
+    const result = await syncSubContractBonds(5, 1, {
+      bond_performance_enabled: true,
+      bond_performance_plan_amt: 1000,
+      bond_performance_plan_form: 'letter',
+    });
+
+    expect(result.aborted).toBe(true);
+    expect(createBond).not.toHaveBeenCalled();
+    expect(updateBond).not.toHaveBeenCalled();
+    expect(deleteBond).not.toHaveBeenCalled();
+  });
+
+  it('关闭合同表单开关时不删除非待登记担保', async () => {
+    vi.mocked(listBondsBySubContract).mockResolvedValueOnce([
+      {
+        id: 11,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'in_force',
+        plan_amt: '8888.00',
+        plan_form: 'letter',
+        version: 2,
+      },
+    ]);
+
+    const result = await syncSubContractBonds(5, 1, {});
+
+    expect(result.protected).toBe(1);
+    expect(result.deleted).toBe(0);
+    expect(deleteBond).not.toHaveBeenCalled();
   });
 });

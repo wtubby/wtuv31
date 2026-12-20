@@ -1,6 +1,7 @@
 import { SearchOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
 import {
+  Alert,
   Button,
   DatePicker,
   Drawer,
@@ -173,12 +174,14 @@ const LogPage: React.FC = () => {
   const [rows, setRows] = useState<LogRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [detail, setDetail] = useState<LogRow | null>(null);
   const keywordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(false);
     request<{ success: boolean; data: LogRow[]; total: number }>('/api/logs', {
       method: 'GET',
       params,
@@ -189,9 +192,7 @@ const LogPage: React.FC = () => {
         setTotal(res.total ?? 0);
       })
       .catch(() => {
-        if (cancelled) return;
-        setRows([]);
-        setTotal(0);
+        if (!cancelled) setLoadError(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -282,14 +283,9 @@ const LogPage: React.FC = () => {
               >
                 {raw.replace(/\s+/g, ' ')}
               </Typography.Text>
-              <Button
-                type="link"
-                size="small"
-                style={{ padding: 0 }}
-                onClick={() => setDetail(record)}
-              >
+              <Typography.Link onClick={() => setDetail(record)}>
                 查看
-              </Button>
+              </Typography.Link>
             </Flex>
           );
         }
@@ -311,14 +307,9 @@ const LogPage: React.FC = () => {
                   共 {entries.length} 项变更
                 </Typography.Text>
               ) : null}
-              <Button
-                type="link"
-                size="small"
-                style={{ padding: 0 }}
-                onClick={() => setDetail(record)}
-              >
+              <Typography.Link onClick={() => setDetail(record)}>
                 查看
-              </Button>
+              </Typography.Link>
             </Flex>
           </Flex>
         );
@@ -380,6 +371,26 @@ const LogPage: React.FC = () => {
           style={{ width: 240 }}
         />
       </Flex>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={
+            rows.length > 0
+              ? '日志列表加载失败，当前展示上次成功加载的数据'
+              : '日志列表加载失败，请重试'
+          }
+          action={
+            <Button
+              size="small"
+              loading={loading}
+              onClick={() => setParams((prev) => ({ ...prev }))}
+            >
+              重试
+            </Button>
+          }
+        />
+      ) : null}
       <Table<LogRow>
         rowKey="id"
         loading={loading}

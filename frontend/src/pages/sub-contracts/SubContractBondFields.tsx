@@ -1,6 +1,8 @@
 import { SafetyCertificateOutlined } from '@ant-design/icons';
 import type { FormInstance } from 'antd';
 import {
+  Alert,
+  Button,
   Col,
   Divider,
   Flex,
@@ -110,20 +112,21 @@ const BondItemFields: FC<{
   const amount = Form.useWatch(amountField, form);
   const contractAmt = Form.useWatch('contract_amt', form);
   const defaultRatio = DEFAULT_BOND_RATIO[type];
-  // 记录最近一次用户编辑的是金额还是比例，用于双向换算时决定联动方向
-  const lastEdited = useRef<'amount' | 'ratio' | null>(null);
-  const appliedSeed = useRef(false);
+  // driveBy：记录当前由金额还是比例驱动换算，避免两个字段互相反算造成数值漂移
+  const driveBy = useRef<'amount' | 'ratio' | null>(null);
+  // seedApplied：标记接口 seed 是否已回填，避免重复回填或用户手动关闭后被再次覆盖
+  const seedApplied = useRef(false);
 
   // 编辑态回填：以已存在担保的约定金额为准写入金额/比例/形式，并锁定联动方向为
   // 金额优先，避免比例反算导致金额漂移。金额/比例/形式字段始终挂载（未开启时仅隐藏），
   // 因此这里的一次性 setFieldsValue 能稳定落到表单 store，不会被 preserve=false 的
   // 条件卸载在后续渲染中重置回 initialValue（此前金额带不出来的根因）。
   useEffect(() => {
-    if (!seed || appliedSeed.current) return;
-    appliedSeed.current = true;
+    if (!seed || seedApplied.current) return;
+    seedApplied.current = true;
     const planAmt = Number(seed.plan_amt);
     const base = Number(form.getFieldValue('contract_amt'));
-    lastEdited.current = 'amount';
+    driveBy.current = 'amount';
     form.setFieldsValue({
       [enabledField]: true,
       [amountField]: Number.isFinite(planAmt) ? planAmt : undefined,
@@ -143,7 +146,7 @@ const BondItemFields: FC<{
   // 金额与比例双向互算：改金额反算比例，改比例或合同金额重算金额
   useEffect(() => {
     if (!enabled) return;
-    if (lastEdited.current === 'amount') {
+    if (driveBy.current === 'amount') {
       const nextRatio = calcBondRatio(contractAmt, amount);
       if (nextRatio !== null && nextRatio !== ratio) {
         form.setFieldValue(ratioField, nextRatio);
@@ -171,8 +174,8 @@ const BondItemFields: FC<{
               // 用户手动开关时重置联动方向：关闭后清空金额/比例/形式，
               // 重新开启按默认比例驱动金额
               if (!checked) {
-                lastEdited.current = null;
-                appliedSeed.current = true;
+                driveBy.current = null;
+                seedApplied.current = true;
                 form.setFieldsValue({
                   [amountField]: undefined,
                   [ratioField]: defaultRatio,
@@ -200,7 +203,7 @@ const BondItemFields: FC<{
             precision={2}
             placeholder="请输入金额"
             onChange={() => {
-              lastEdited.current = 'amount';
+              driveBy.current = 'amount';
             }}
           />
         </Form.Item>
@@ -222,7 +225,7 @@ const BondItemFields: FC<{
             suffix="%"
             placeholder="按合同比例"
             onChange={() => {
-              lastEdited.current = 'ratio';
+              driveBy.current = 'ratio';
             }}
           />
         </Form.Item>
@@ -243,7 +246,11 @@ const BondItemFields: FC<{
   );
 };
 
-/** 按类型取最新一条担保（id 最大），与列表 bond_summary 取 MAX(id) 口径一致 */
+/**
+ * 按类型取最新登记的一条担保（id 最大）——「维护口径」：
+ * 用于分包合同表单回填与担保约定同步，始终跟随最新登记的那条记录。
+ * 与列表展示口径（后端 bond_summary：同类型优先取有效担保）语义不同，勿混用。
+ */
 function latestByType(bonds: BondItem[]): Map<string, BondItem> {
   const map = new Map<string, BondItem>();
   for (const bond of bonds) {
@@ -259,30 +266,46 @@ function latestByType(bonds: BondItem[]): Map<string, BondItem> {
  * 新建 / 编辑分包合同抽屉共用的担保约定表单字段（位于分包合同表单内）。
  * 传入 subContractId（编辑态）时，自动回填该分包合同已存在的担保约定。
  */
+export type BondLoadState = 'loading' | 'ready' | 'error';
+
 export const SubContractBondFields: FC<{
   form: FormInstance;
   subContractId?: number;
-}> = ({ form, subContractId }) => {
+  onLoadStateChange?: (state: BondLoadState) => void;
+}> = ({ form, subContractId, onLoadStateChange }) => {
   // 编辑态：按类型缓存已存在的最新担保，供各字段回填
   const [seedMap, setSeedMap] = useState<Map<string, BondItem>>(new Map());
+  const [loadState, setLoadState] = useState<BondLoadState>('ready');
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (!subContractId) {
       setSeedMap(new Map());
+      setLoadState('ready');
+      onLoadStateChange?.('ready');
       return;
     }
     let cancelled = false;
+    setLoadState('loading');
+    onLoadStateChange?.('loading');
     listBondsBySubContract(subContractId)
       .then((bonds) => {
-        if (!cancelled) setSeedMap(latestByType(bonds));
+        if (cancelled) return;
+        setSeedMap(latestByType(bonds));
+        setLoadState('ready');
+        onLoadStateChange?.('ready');
       })
       .catch(() => {
-        // 回填失败不阻断合同编辑，错误提示由 request errorHandler 统一处理
+        if (cancelled) return;
+        // 加载失败必须保留明确的错误态，不能把已有担保当成“全部未开启”继续保存
+        setSeedMap(new Map());
+        setLoadState('error');
+        onLoadStateChange?.('error');
       });
     return () => {
       cancelled = true;
     };
-  }, [subContractId]);
+  }, [subContractId, reloadToken, onLoadStateChange]);
 
   return (
     <Flex vertical gap={8} style={{ marginTop: 4 }}>
@@ -294,6 +317,18 @@ export const SubContractBondFields: FC<{
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         可选：约定各类担保的金额与形式，保存后将自动同步待登记的下游担保记录，实缴信息可在担保管理中登记。
       </Typography.Text>
+      {loadState === 'error' ? (
+        <Alert
+          type="error"
+          showIcon
+          title="担保约定加载失败，已阻止保存以避免误删或重复创建"
+          action={
+            <Button size="small" onClick={() => setReloadToken((v) => v + 1)}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
       {SUB_CONTRACT_BOND_TYPES.map((type) => (
         <BondItemFields
           key={type}
@@ -352,6 +387,61 @@ export interface SubContractBondSyncResult {
   updated: number;
   deleted: number;
   failed: number;
+  /** 查询失败导致整个同步过程未执行 */
+  aborted: boolean;
+  /** 非待登记担保受保护，未随合同表单开关删除 */
+  protected: number;
+}
+
+/** 提示级别：success 用 message.success，warning 用 message.warning */
+export type BondSyncNotice = { level: 'success' | 'warning'; text: string };
+
+/** 新建合同后担保创建结果的提示文案 */
+export function describeBondCreateResult(result: {
+  created: number;
+  failed: number;
+}): BondSyncNotice | null {
+  if (result.failed > 0) {
+    return {
+      level: 'warning',
+      text:
+        result.created > 0
+          ? `已创建 ${result.created} 条担保约定，${result.failed} 条创建失败，请在担保管理中补充`
+          : '担保约定创建失败，请在担保管理中补充登记',
+    };
+  }
+  if (result.created > 0) {
+    return {
+      level: 'success',
+      text: `已同步创建 ${result.created} 条担保约定`,
+    };
+  }
+  return null;
+}
+
+/** 编辑合同后担保同步结果的提示文案（无变更时返回 null） */
+export function describeBondSyncResult(
+  result: SubContractBondSyncResult,
+): BondSyncNotice | null {
+  if (result.aborted) {
+    return {
+      level: 'warning',
+      text: '合同已保存，但担保现况查询失败，本次未变更担保数据，请重新编辑后重试',
+    };
+  }
+  const parts: string[] = [];
+  if (result.created > 0) parts.push(`新增 ${result.created}`);
+  if (result.updated > 0) parts.push(`更新 ${result.updated}`);
+  if (result.deleted > 0) parts.push(`删除 ${result.deleted}`);
+  if (result.protected > 0) parts.push(`保留非待登记 ${result.protected}`);
+  if (result.failed > 0) parts.push(`失败 ${result.failed}`);
+  if (parts.length === 0) {
+    return null;
+  }
+  return {
+    level: result.failed > 0 || result.protected > 0 ? 'warning' : 'success',
+    text: `担保约定已同步（${parts.join('、')}）`,
+  };
 }
 
 /**
@@ -369,11 +459,20 @@ export async function syncSubContractBonds(
   let updated = 0;
   let deleted = 0;
   let failed = 0;
-  let bonds: BondItem[] = [];
+  let protectedCount = 0;
+  let bonds: BondItem[];
   try {
     bonds = await listBondsBySubContract(subContractId);
   } catch {
-    // 拉取失败时按无已有担保处理，避免阻断保存
+    // 查询结果不明时不得继续增删，避免重复创建或误删已有担保
+    return {
+      created: 0,
+      updated: 0,
+      deleted: 0,
+      failed: 1,
+      aborted: true,
+      protected: 0,
+    };
   }
   const byType = latestByType(bonds);
   for (const type of SUB_CONTRACT_BOND_TYPES) {
@@ -412,6 +511,10 @@ export async function syncSubContractBonds(
         failed += 1;
       }
     } else if (existing) {
+      if (existing.status !== 'pending') {
+        protectedCount += 1;
+        continue;
+      }
       try {
         await deleteBond(existing.id, existing.version);
         deleted += 1;
@@ -420,5 +523,12 @@ export async function syncSubContractBonds(
       }
     }
   }
-  return { created, updated, deleted, failed };
+  return {
+    created,
+    updated,
+    deleted,
+    failed,
+    aborted: false,
+    protected: protectedCount,
+  };
 }

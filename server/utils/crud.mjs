@@ -504,7 +504,13 @@ export function createCrudRouter(config) {
     const body = req.body ?? {};
     const values = {};
     for (const field of config.fields) {
-      if (field.derived || field.computed) continue;
+      if (field.computed) continue;
+      // 派生字段默认不接受客户端提交；声明 overridable 的允许提交实际值，
+      // 未提交时留到派生环节按来源带出（作为缺省值）
+      if (field.derived) {
+        if (!field.derived.overridable) continue;
+        if (!hasOwn(body, field.name)) continue;
+      }
       const result = normalizeFieldValue(
         field,
         hasOwn(body, field.name) ? body[field.name] : undefined,
@@ -520,8 +526,13 @@ export function createCrudRouter(config) {
     try {
       await conn.beginTransaction();
       for (const field of config.fields) {
-        if (field.derived || field.computed) continue;
-        if (field.type === 'ref' && values[field.name] !== null) {
+        if (field.computed) continue;
+        if (field.derived && !field.derived.overridable) continue;
+        if (
+          field.type === 'ref' &&
+          values[field.name] !== null &&
+          values[field.name] !== undefined
+        ) {
           const row = await findRef(conn, field.ref, values[field.name]);
           if (!row) {
             await conn.rollback();
@@ -547,7 +558,19 @@ export function createCrudRouter(config) {
           table,
           valueColumn = 'id',
           resultColumn,
+          overridable,
         } = field.derived;
+        // 可覆盖派生：客户端已给出实际值时保留该值，不再按来源带出
+        if (overridable) {
+          const provided = values[field.name];
+          if (
+            provided !== undefined &&
+            provided !== null &&
+            String(provided).trim() !== ''
+          ) {
+            continue;
+          }
+        }
         const sourceValue = values[source];
         if (sourceValue === null || sourceValue === undefined) {
           if (field.required) {
@@ -674,9 +697,24 @@ export function createCrudRouter(config) {
       const params = [];
       const changes = {};
       const merged = {};
+      const updateIndexByColumn = new Map();
+      /** 同一列只保留一条 UPDATE（后写覆盖前写，避免同列重复赋值） */
+      const setUpdate = (column, value, before) => {
+        const index = updateIndexByColumn.get(column);
+        if (index !== undefined) {
+          params[index] = value;
+        } else {
+          updateIndexByColumn.set(column, updates.length);
+          updates.push(`\`${column}\` = ?`);
+          params.push(value);
+        }
+        changes[column] = { before: before ?? null, after: value };
+      };
 
       for (const field of config.fields) {
-        if (field.derived || field.computed) continue;
+        if (field.computed) continue;
+        // 可覆盖派生字段允许提交实际值；其余派生字段仍不接受客户端修改
+        if (field.derived && !field.derived.overridable) continue;
         if (!hasOwn(body, field.name)) continue;
         if (field.immutable) {
           if (String(body[field.name] ?? '') !== String(existing[field.name] ?? '')) {
@@ -694,23 +732,26 @@ export function createCrudRouter(config) {
         }
         merged[field.name] = result.value;
         if (isChanged(field, existing[field.name], result.value)) {
-          updates.push(`\`${field.name}\` = ?`);
-          params.push(result.value);
-          changes[field.name] = {
-            before: existing[field.name] ?? null,
-            after: result.value,
-          };
+          setUpdate(field.name, result.value, existing[field.name]);
         }
       }
 
       for (const field of config.fields) {
-        if (field.derived) continue;
+        if (field.derived && !field.derived.overridable) continue;
         if (
           field.type === 'ref' &&
           !field.immutable &&
           hasOwn(body, field.name) &&
           merged[field.name] !== null
         ) {
+          // 编辑时外键值未变化：跳过启用状态校验，避免旧单位已停用时合同无法继续保存
+          if (
+            existing &&
+            String(merged[field.name] ?? '') ===
+              String(existing[field.name] ?? '')
+          ) {
+            continue;
+          }
           const row = await findRef(conn, field.ref, merged[field.name]);
           if (!row) {
             await conn.rollback();
@@ -722,20 +763,29 @@ export function createCrudRouter(config) {
 
       for (const autoFill of config.autoFill ?? []) {
         if (!hasOwn(body, autoFill.source)) continue;
+        const nextSource = hasOwn(merged, autoFill.source)
+          ? merged[autoFill.source]
+          : existing[autoFill.source];
+        // 仅来源字段实际变化时才重算名称快照；常规编辑保存保持原快照不变
+        if (
+          String(nextSource ?? '') === String(existing[autoFill.source] ?? '')
+        ) {
+          continue;
+        }
+        // 来源字段实际变化时按新来源重拍名称快照（不信任客户端提交的名称字段）
         const sourceValue = merged[autoFill.source] ?? null;
         let targetValue = null;
         if (sourceValue !== null) {
           const row = await findRef(conn, autoFill.ref, sourceValue);
           targetValue = row ? row.label : null;
         }
-        if (existing[autoFill.target] !== targetValue) {
-          updates.push(`\`${autoFill.target}\` = ?`);
-          params.push(targetValue);
-          changes[autoFill.target] = {
-            before: existing[autoFill.target] ?? null,
-            after: targetValue,
-          };
+        if (
+          existing[autoFill.target] !== targetValue ||
+          updateIndexByColumn.has(autoFill.target)
+        ) {
+          setUpdate(autoFill.target, targetValue, existing[autoFill.target]);
         }
+        merged[autoFill.target] = targetValue;
       }
 
       // 派生字段：来源字段变化时自动重新带出（忽略客户端对派生字段的直接修改）
@@ -746,7 +796,20 @@ export function createCrudRouter(config) {
           table,
           valueColumn = 'id',
           resultColumn,
+          overridable,
         } = field.derived;
+        // 可覆盖派生：客户端已提交实际值时保留该值
+        // （换合同后的缺省值由前端带出后一并提交）
+        if (overridable) {
+          const provided = merged[field.name];
+          if (
+            provided !== undefined &&
+            provided !== null &&
+            String(provided).trim() !== ''
+          ) {
+            continue;
+          }
+        }
         if (!hasOwn(body, source)) continue;
         const sourceValue = merged[source] ?? null;
         let targetValue = null;

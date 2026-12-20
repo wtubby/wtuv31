@@ -1,5 +1,5 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Button, Tag } from 'antd';
+import { Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type {
   CrudFieldConfig,
@@ -19,6 +19,8 @@ import {
   enumColor,
   enumText,
 } from '@/constants/enums';
+import { useAuth } from '@/stores/authStore';
+import { formatAmount } from '@/utils/format';
 import BondDetailDrawer from './BondDetailDrawer';
 import CounterpartyName from './CounterpartyName';
 
@@ -43,10 +45,41 @@ interface BondRow {
 
 const fields: CrudFieldConfig[] = [
   {
+    name: 'main_contract_id',
+    label: '关联总包合同',
+    type: 'select',
+    optionsUrl: '/api/options/main-contracts',
+    dependencies: ['sub_contract_id'],
+    clearOnChange: ['sub_contract_id', 'org_id'],
+    fillFromOption: { org_id: 'org_id' },
+    rules: [
+      ({ getFieldValue }) => ({
+        validator: () => {
+          const hasMain = Boolean(getFieldValue('main_contract_id'));
+          const hasSub = Boolean(getFieldValue('sub_contract_id'));
+          return hasMain !== hasSub
+            ? Promise.resolve()
+            : Promise.reject(
+                new Error('请选择关联总包合同或分包合同（二选一）'),
+              );
+        },
+      }),
+    ],
+  },
+  {
+    name: 'sub_contract_id',
+    label: '关联分包合同',
+    type: 'select',
+    optionsUrl: '/api/options/sub-contracts',
+    clearOnChange: ['main_contract_id', 'org_id'],
+    fillFromOption: { org_id: 'org_id' },
+  },
+  {
     name: 'org_id',
-    label: '签约主体',
+    label: '签约主体（自动带出）',
     type: 'select',
     required: true,
+    disabled: true,
     optionsUrl: '/api/options/orgs',
   },
   {
@@ -61,6 +94,7 @@ const fields: CrudFieldConfig[] = [
     label: '合同约定金额',
     type: 'decimal',
     required: true,
+    min: 0,
   },
   {
     name: 'plan_form',
@@ -77,24 +111,12 @@ const fields: CrudFieldConfig[] = [
     options: BOND_STATUS_OPTIONS,
   },
   {
-    name: 'main_contract_id',
-    label: '关联总包合同',
-    type: 'select',
-    optionsUrl: '/api/options/main-contracts',
-  },
-  {
-    name: 'sub_contract_id',
-    label: '关联分包合同',
-    type: 'select',
-    optionsUrl: '/api/options/sub-contracts',
-  },
-  {
     name: 'actual_form',
     label: '实际缴纳形式',
     type: 'select',
     options: BOND_ACTUAL_FORM_OPTIONS,
   },
-  { name: 'actual_amt', label: '实际缴纳金额', type: 'decimal' },
+  { name: 'actual_amt', label: '实际缴纳金额', type: 'decimal', min: 0 },
   { name: 'issuer', label: '开立机构', type: 'text', maxLength: 100 },
   {
     name: 'payee_acct_name',
@@ -123,9 +145,14 @@ const fields: CrudFieldConfig[] = [
     maxLength: 200,
   },
   { name: 'start_date', label: '生效日期', type: 'date' },
-  { name: 'end_date', label: '到期日期', type: 'date' },
+  {
+    name: 'end_date',
+    label: '到期日期',
+    type: 'date',
+    notBefore: { field: 'start_date', message: '到期日期不能早于生效日期' },
+  },
   { name: 'close_date', label: '实际终止日期', type: 'date' },
-  { name: 'refund_amt', label: '实际退还金额', type: 'decimal' },
+  { name: 'refund_amt', label: '实际退还金额', type: 'decimal', min: 0 },
   {
     name: 'remarks',
     label: '备注',
@@ -164,6 +191,8 @@ const toolbarFilters: CrudToolbarFilter[] = [
 ];
 
 const BondPage: React.FC = () => {
+  const { canEditModule } = useAuth();
+  const canEdit = canEditModule('bond');
   const [detail, setDetail] = useState<BondRow | null>(null);
   const crudRef = useRef<CrudPageApi<BondRow> | null>(null);
 
@@ -214,19 +243,13 @@ const BondPage: React.FC = () => {
             <Tag color={isUpstream ? 'blue' : 'purple'} style={{ margin: 0 }}>
               {isUpstream ? '上游' : '下游'}
             </Tag>
-            <Button
-              type="link"
-              size="small"
-              style={{
-                padding: 0,
-                height: 'auto',
-                textAlign: 'left',
-                whiteSpace: 'normal',
-              }}
+            <Typography.Link
+              title={contractName || undefined}
+              style={{ whiteSpace: 'normal', textAlign: 'left' }}
               onClick={() => setDetail(record)}
             >
               {contractName || '-'}
-            </Button>
+            </Typography.Link>
           </div>
         );
       },
@@ -268,7 +291,7 @@ const BondPage: React.FC = () => {
       width: 100,
       search: false,
       align: 'right',
-      render: (_, record) => record.plan_amt ?? '-',
+      render: (_, record) => formatAmount(record.plan_amt),
     },
     {
       title: '实缴金额',
@@ -276,7 +299,7 @@ const BondPage: React.FC = () => {
       width: 110,
       search: false,
       align: 'right',
-      render: (_, record) => record.actual_amt ?? '-',
+      render: (_, record) => formatAmount(record.actual_amt),
     },
     {
       title: '约定形式',
@@ -319,7 +342,7 @@ const BondPage: React.FC = () => {
   return (
     <>
       <CrudPage<BondRow>
-        title="担保"
+        title="担保管理"
         apiBase="/api/bond"
         columns={columns}
         fields={fields}
@@ -333,6 +356,7 @@ const BondPage: React.FC = () => {
           empty: '还没有担保记录，请先创建合同后再登记担保',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         recordFiles={{ biz: 'bond' }}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
@@ -341,9 +365,10 @@ const BondPage: React.FC = () => {
       <BondDetailDrawer
         open={Boolean(detail)}
         record={detail}
+        canEdit={canEdit}
         onClose={() => setDetail(null)}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
       />
     </>
   );

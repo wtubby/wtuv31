@@ -36,6 +36,7 @@ import OperationLogPanel, {
 import RecordFilesField from '@/components/RecordFilesField';
 import { CONTRACT_STATUS, enumColor, enumText } from '@/constants/enums';
 import { LOG_FIELDS } from '@/constants/logFields';
+import { formatCurrency, formatCurrencyOrDash } from '@/utils/format';
 import InvoiceOutPrintTemplate, {
   printInvoiceOutTemplate,
 } from './InvoiceOutPrintTemplate';
@@ -85,6 +86,7 @@ export interface InvoiceDetailDrawerProps {
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;
+  canEdit?: boolean;
   /** 在「开票记录」中切换查看同一合同下的其它发票 */
   onSelectRecord?: (record: InvoiceDetailRecord) => void;
 }
@@ -137,25 +139,6 @@ const VARIANT_CONFIG: Record<InvoiceVariant, VariantConfig> = {
     tagColor: 'cyan',
   },
 };
-
-const AMOUNT_FORMATTER = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function formatCurrency(value: unknown): string {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '¥ 0.00';
-  const absText = AMOUNT_FORMATTER.format(Math.abs(num));
-  return num < 0 ? `¥ -${absText}` : `¥ ${absText}`;
-}
-
-function formatCurrencyOrDash(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '-';
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '-';
-  return formatCurrency(num);
-}
 
 interface RatioBasis {
   amount: number;
@@ -338,6 +321,7 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
   onClose,
   onEdit,
   onDelete,
+  canEdit = true,
   onSelectRecord,
 }) => {
   const config = VARIANT_CONFIG[variant];
@@ -632,6 +616,7 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
               <RecordFilesField
                 biz={variant === 'in' ? 'in' : 'out'}
                 recordId={displayData.id}
+                readOnly={!canEdit}
               />
             </Card>
           ),

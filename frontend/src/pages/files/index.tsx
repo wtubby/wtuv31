@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import type { TableProps } from 'antd';
 import {
+  Alert,
   App,
   Button,
   Empty,
@@ -60,6 +61,7 @@ const FilePage: React.FC = () => {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const [preview, setPreview] = useState<{
     kind: 'pdf' | 'image';
@@ -87,6 +89,7 @@ const FilePage: React.FC = () => {
 
   const loadList = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await queryFiles({
         file_module: fileModule || undefined,
@@ -97,8 +100,8 @@ const FilePage: React.FC = () => {
       setFiles(res.data ?? []);
       setTotal(res.total ?? 0);
     } catch {
-      setFiles([]);
-      setTotal(0);
+      // 保留上一次成功加载的数据，避免请求失败被误认为无数据
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -328,6 +331,26 @@ const FilePage: React.FC = () => {
           style={{ width: 260 }}
         />
       </Flex>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={
+            files.length > 0
+              ? '文件列表加载失败，当前展示上次成功加载的数据'
+              : '文件列表加载失败，请重试'
+          }
+          action={
+            <Button
+              size="small"
+              loading={loading}
+              onClick={() => void loadList()}
+            >
+              重试
+            </Button>
+          }
+        />
+      ) : null}
       <Table<FileItem>
         rowKey="id"
         size="small"

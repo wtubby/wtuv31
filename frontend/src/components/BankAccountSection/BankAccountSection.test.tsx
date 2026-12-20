@@ -23,13 +23,14 @@ vi.mock('@/api/bankAccounts', () => ({
 
 const OWNER_NAME = '测试电力建设有限公司';
 
-function renderSection() {
+function renderSection(readOnly = false) {
   return render(
     <ConfigProvider>
       <AntdApp>
         <BankAccountSection
           ownerType="org"
           owner={{ id: 7, name: OWNER_NAME }}
+          readOnly={readOnly}
         />
       </AntdApp>
     </ConfigProvider>,
@@ -129,5 +130,48 @@ describe('BankAccountSection 新建账号', () => {
     expect(
       document.querySelector('.ant-segmented-item-selected')?.textContent,
     ).toBe('正常');
+  });
+
+  it('只读时隐藏写操作并禁用状态切换', async () => {
+    queryBankAccountsMock.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          id: 11,
+          org_id: 7,
+          company_id: null,
+          acct_name: '基本户',
+          acct_no: '62220001',
+          acct_bank: '测试银行',
+          is_default: 0,
+          status: 'active',
+          version: 1,
+        },
+      ],
+    });
+    renderSection(true);
+
+    expect(await screen.findByText('基本户')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /新建账号/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '设为默认' })).toBeNull();
+    expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('加载失败显示错误而不是空态，重试后恢复', async () => {
+    queryBankAccountsMock
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce({ success: true, data: [] });
+    renderSection();
+
+    expect(await screen.findByText('银行账号加载失败，请重试')).toBeTruthy();
+    expect(screen.queryByText('暂无账号')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '重 试' }));
+    expect(await screen.findByText('暂无账号')).toBeTruthy();
+    expect(queryBankAccountsMock).toHaveBeenCalledTimes(2);
   });
 });

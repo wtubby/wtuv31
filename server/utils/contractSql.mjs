@@ -90,6 +90,68 @@ export function bondNearDueSql(bondAlias = 'b') {
 }
 
 /**
+ * 担保摘要（列表「担保」列与分包合同下拉共用）：
+ * - 输出格式 type:有效状态:到期日，多条以逗号分隔（如 performance:in_force:2026-12-31）
+ * - 代表记录口径：同一类型优先取「担保中且未到期」的一条，其次取「担保中但已到期」的一条，
+ *   最后取其他状态中 id 最大的一条（避免重新登记后把仍在保的旧记录顶掉）
+ * - 有效状态：状态仍为 in_force 但到期日已过的按 expired 处理，避免物理 status 未维护时漏报过期
+ */
+export function bondSummarySql(alias = 't') {
+  return `(SELECT GROUP_CONCAT(w.pair ORDER BY w.type SEPARATOR ',')
+    FROM (
+      SELECT b.type AS type,
+        CONCAT(
+          b.type, ':',
+          CASE
+            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date < CURDATE() THEN 'expired'
+            ELSE b.status
+          END,
+          ':', COALESCE(DATE_FORMAT(b.end_date, '%Y-%m-%d'), '')
+        ) AS pair,
+        ROW_NUMBER() OVER (
+          PARTITION BY b.type
+          ORDER BY CASE
+            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date >= CURDATE() THEN 0
+            WHEN b.status = 'in_force' THEN 1
+            ELSE 2
+          END, b.id DESC
+        ) AS rn
+      FROM bonds b
+      WHERE b.sub_contract_id = ${alias}.id
+    ) w
+    WHERE w.rn = 1)`;
+}
+
+/** 总包合同我方主体锁定：sub_contracts / receipts / invoice_out / bonds / files 任一存在引用 */
+export function mainOrgLockedSql(alias = 't') {
+  return `(EXISTS (SELECT 1 FROM sub_contracts mol_s WHERE mol_s.main_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM receipts mol_r WHERE mol_r.main_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM invoice_out mol_i WHERE mol_i.main_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM bonds mol_b WHERE mol_b.main_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM files mol_f WHERE mol_f.main_contract_id = ${alias}.id))`;
+}
+
+/** 总包合同已有下游单据（收款或销项发票），用于更正对方单位前的强确认 */
+export function mainDocDownstreamSql(alias = 't') {
+  return `(EXISTS (SELECT 1 FROM receipts mdd_r WHERE mdd_r.main_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM invoice_out mdd_i WHERE mdd_i.main_contract_id = ${alias}.id))`;
+}
+
+/** 分包合同锁定：payments / invoice_in / bonds / files 任一存在引用 */
+export function subOrgLockedSql(alias = 't') {
+  return `(EXISTS (SELECT 1 FROM payments sol_p WHERE sol_p.sub_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM invoice_in sol_i WHERE sol_i.sub_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM bonds sol_b WHERE sol_b.sub_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM files sol_f WHERE sol_f.sub_contract_id = ${alias}.id))`;
+}
+
+/** 分包合同已有下游单据（付款或进项发票），用于更正对方单位前的强确认 */
+export function subDocDownstreamSql(alias = 't') {
+  return `(EXISTS (SELECT 1 FROM payments sdd_p WHERE sdd_p.sub_contract_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM invoice_in sdd_i WHERE sdd_i.sub_contract_id = ${alias}.id))`;
+}
+
+/**
  * 归档资料模块白名单：与前端 ARCHIVE_FILE_MODULE_KEYS 保持同步。
  * 业务单据附件模块（invoice_out / receipt / bond 等）不计入「合同资料」。
  */

@@ -1,51 +1,58 @@
-import { Progress } from 'antd';
+import { Flex, Progress, Tooltip, Typography, theme } from 'antd';
+import Decimal from 'decimal.js';
+import { formatAmount } from '@/utils/format';
 
 export interface AmountProgressProps {
   amount?: string | number | null;
   contractAmt?: string | number | null;
+  settleAmt?: string | number | null;
+  settleDate?: string | null;
 }
 
-/** 金额 + 进度条 + 百分比（金额按接口原样显示，不做千分位/货币符号格式化） */
+/** 金额 + 进度条 + 百分比；已结算时按结算金额核算，否则按合同金额 */
 const AmountProgress: React.FC<AmountProgressProps> = ({
   amount,
   contractAmt,
+  settleAmt,
+  settleDate,
 }) => {
-  const total = Number(contractAmt ?? 0);
+  const { token } = theme.useToken();
+  const settled = Boolean(settleDate) && Number(settleAmt) > 0;
+  const total = Number(settled ? settleAmt : contractAmt) || 0;
   const done = Number(amount ?? 0);
   const percent =
     Number.isFinite(total) && total > 0 && Number.isFinite(done)
-      ? (done / total) * 100
+      ? new Decimal(done).div(total).times(100).toNumber()
       : 0;
   const barPercent = Math.min(100, Math.max(0, percent));
-  const percentText = `${percent.toFixed(1)}%`;
-  const amountText =
-    amount === null || amount === undefined || amount === ''
-      ? '0.00'
-      : String(amount);
+  const over = percent > 100;
+  const basisLabel = settled ? '结算金额' : '合同金额';
   return (
-    <div style={{ lineHeight: 1.3 }}>
-      <div style={{ fontWeight: 500 }}>{amountText}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <Flex vertical gap={2} justify="center" style={{ height: 42 }}>
+      <Typography.Text strong style={{ lineHeight: '20px' }}>
+        {formatAmount(amount ?? 0)}
+      </Typography.Text>
+      <Flex align="center" gap={8} style={{ height: 20 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <Progress
             percent={barPercent}
             showInfo={false}
             size="small"
-            strokeColor="#1677ff"
-            railColor="#f0f0f0"
+            status={over ? 'exception' : 'normal'}
+            strokeColor={over ? token.colorError : token.colorPrimary}
+            railColor={token.colorFillSecondary}
           />
         </div>
-        <span
-          style={{
-            color: 'rgba(0, 0, 0, 0.45)',
-            fontSize: 12,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {percentText}
-        </span>
-      </div>
-    </div>
+        <Tooltip title={`核算基准：${basisLabel} ${formatAmount(total)}`}>
+          <Typography.Text
+            type={over ? 'danger' : 'secondary'}
+            style={{ fontSize: 12, lineHeight: '20px', whiteSpace: 'nowrap' }}
+          >
+            {`${percent.toFixed(1)}%`}
+          </Typography.Text>
+        </Tooltip>
+      </Flex>
+    </Flex>
   );
 };
 

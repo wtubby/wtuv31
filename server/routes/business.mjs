@@ -1,10 +1,15 @@
 import { createCrudRouter } from '../utils/crud.mjs';
 import {
+  bondSummarySql,
   mainBondsScopeSql,
+  mainDocDownstreamSql,
   mainInvoicedAmtSql,
+  mainOrgLockedSql,
   mainReceivedAmtSql,
   mainStatusSql,
+  subDocDownstreamSql,
   subInvoicedAmtSql,
+  subOrgLockedSql,
   subPaidAmtSql,
   subStatusSql,
 } from '../utils/contractSql.mjs';
@@ -16,7 +21,12 @@ const ORG_REF = {
   labelColumn: 'name',
   activeColumn: 'is_active',
 };
-const COMPANY_REF = { table: 'company', valueColumn: 'id', labelColumn: 'name' };
+const COMPANY_REF = {
+  table: 'company',
+  valueColumn: 'id',
+  labelColumn: 'name',
+  activeColumn: 'is_active',
+};
 const MAIN_REF = {
   table: 'main_contracts',
   valueColumn: 'id',
@@ -61,6 +71,26 @@ function isDateBefore(value, base) {
 }
 
 /**
+ * 收付款账户三要素校验：
+ * - 填写收款账号或开户银行时，账户名称必填；三者全空允许（现金、批量代付班组等无单一账户场景）
+ * - 收款账号 / 开户银行疑似填反校验：
+ *   开户银行是长数字串而账号不是纯数字时拦截（历史上曾出现两列录反的错位数据）。
+ */
+function validateAccountFields(values) {
+  const acctName = String(values.acct_name ?? '').trim();
+  const acctNo = String(values.acct_no ?? '').trim();
+  const acctBank = String(values.acct_bank ?? '').trim();
+  if (!acctName && (acctNo || acctBank)) {
+    return { error: '填写收款账号或开户银行时，必须填写账户名称' };
+  }
+  if (!acctNo || !acctBank) return null;
+  if (/^\d{8,}$/.test(acctBank) && !/^\d+$/.test(acctNo)) {
+    return { error: '收款账号与开户银行疑似填反，请核对后重新填写' };
+  }
+  return null;
+}
+
+/**
  * 收款写入校验（新增与编辑共用）：
  * - 收款金额必须大于 0
  * - 已到账时实际到账日期必填，且不得早于请款日期
@@ -77,7 +107,7 @@ function validateReceipt({ values }) {
       return { error: '实际到账日期不能早于请款日期' };
     }
   }
-  return null;
+  return validateAccountFields(values);
 }
 
 /**
@@ -97,7 +127,7 @@ function validatePayment({ values }) {
       return { error: '实际付款日期不能早于申请日期' };
     }
   }
-  return null;
+  return validateAccountFields(values);
 }
 
 /** 金额格式化为千分位 + 两位小数（用于操作日志 record_label） */
@@ -118,7 +148,10 @@ function receiptLogLabel(row) {
 
 /** 付款日志记录标识：付款 ¥640,000.00（收款方 · 申请日期，缺省用付款日期兜底） */
 function paymentLogLabel(row) {
-  const payee = String(row.payee_name ?? '').trim();
+  // 收款方由分包合同的分包单位派生（vendor_name），无派生列时回退账户户名
+  const payee =
+    String(row.vendor_name || row.acct_name || '').trim() ||
+    String(row.id ?? '');
   const date = String(row.apply_date || row.pay_date || '').slice(0, 10);
   return `付款 ¥${formatMoneyText(row.pay_amt)}（${payee} · ${date}）`;
 }
@@ -127,6 +160,95 @@ function paymentLogLabel(row) {
 function validateInvoiceAmount({ values }) {
   if (Number(values.inv_amt) === 0) {
     return { error: '发票金额不能为 0' };
+  }
+  return null;
+}
+
+/** 担保必须且只能归属一个合同，签约主体由所选合同约束 */
+async function validateBond({ values, conn }) {
+  const mainContractId = Number(values.main_contract_id) || null;
+  const subContractId = Number(values.sub_contract_id) || null;
+  if (Boolean(mainContractId) === Boolean(subContractId)) {
+    return { error: '请选择关联总包合同或分包合同（二选一）' };
+  }
+  const table = mainContractId ? 'main_contracts' : 'sub_contracts';
+  const contractId = mainContractId ?? subContractId;
+  const [rows] = await conn.query(
+    `SELECT org_id FROM \`${table}\` WHERE id = ? LIMIT 1`,
+    [contractId],
+  );
+  if (!rows[0]) {
+    return { error: '关联合同不存在' };
+  }
+  if (Number(values.org_id) !== Number(rows[0].org_id)) {
+    return { error: '签约主体必须与所选合同一致' };
+  }
+  if (
+    values.start_date &&
+    values.end_date &&
+    isDateBefore(values.end_date, values.start_date)
+  ) {
+    return { error: '到期日期不能早于生效日期' };
+  }
+  return null;
+}
+
+/** 总包合同编辑校验：我方主体变更需满足零下游引用 */
+async function validateMainContract({ mode, existing, values, conn }) {
+  if (mode !== 'update' || !existing) return null;
+  if (String(values.org_id ?? '') === String(existing.org_id ?? '')) {
+    return null;
+  }
+  const [rows] = await conn.query(
+    `SELECT ${mainOrgLockedSql('mc')} AS locked FROM main_contracts mc WHERE mc.id = ? LIMIT 1`,
+    [existing.id],
+  );
+  if (Number(rows[0]?.locked) === 1) {
+    return {
+      error:
+        '该合同已有下游业务记录或附件，不允许直接变更我方主体；如确系录错，请先移除关联记录或作废后重建',
+      errorCode: 'ORG_LOCKED',
+    };
+  }
+  return null;
+}
+
+/** 分包合同编辑校验：主体验证跟随总包；更换所属总包需零下游并校验新总包主体启用 */
+async function validateSubContract({ mode, existing, values, conn }) {
+  if (mode !== 'update' || !existing) return null;
+  const mainChanged =
+    String(values.main_contract_id ?? '') !==
+    String(existing.main_contract_id ?? '');
+  const orgChanged =
+    String(values.org_id ?? '') !== String(existing.org_id ?? '');
+  if (!mainChanged) {
+    if (orgChanged) {
+      return {
+        error: '分包合同的签约主体跟随所属总包合同，不允许单独修改',
+        errorCode: 'ORG_LOCKED',
+      };
+    }
+    return null;
+  }
+  const [rows] = await conn.query(
+    `SELECT ${subOrgLockedSql('sc')} AS locked FROM sub_contracts sc WHERE sc.id = ? LIMIT 1`,
+    [existing.id],
+  );
+  if (Number(rows[0]?.locked) === 1) {
+    return {
+      error: '该分包合同已有付款、进项票、担保或附件记录，不允许变更所属总包合同',
+      errorCode: 'MAIN_CONTRACT_LOCKED',
+    };
+  }
+  const [orgRows] = await conn.query(
+    `SELECT o.is_active AS is_active
+     FROM main_contracts mc
+     LEFT JOIN orgs o ON o.id = mc.org_id
+     WHERE mc.id = ? LIMIT 1`,
+    [values.main_contract_id],
+  );
+  if (!orgRows.length || Number(orgRows[0].is_active) !== 1) {
+    return { error: '所选总包合同的签约主体不存在或已停用' };
   }
   return null;
 }
@@ -152,8 +274,12 @@ const CONFIGS = [
     extraColumns: [
       { alias: 'received_amt', expr: MAIN_RECEIVED_AMT_SQL },
       { alias: 'invoiced_amt', expr: MAIN_INVOICED_AMT_SQL },
+      { alias: 'org_locked', expr: mainOrgLockedSql('t') },
+      { alias: 'has_doc_downstream', expr: mainDocDownstreamSql('t') },
     ],
     computedFields: [{ name: 'status', expr: MAIN_STATUS_SQL }],
+    // 我方主体变更校验：存在下游引用时拒绝（ORG_LOCKED）
+    beforeWrite: validateMainContract,
     fields: [
       {
         name: 'org_id',
@@ -236,10 +362,14 @@ const CONFIGS = [
       { alias: 'invoiced_amt', expr: SUB_INVOICED_AMT_SQL },
       {
         alias: 'bond_summary',
-        expr: "(SELECT GROUP_CONCAT(CONCAT(b.type, ':', b.status) ORDER BY b.type SEPARATOR ',') FROM bonds b WHERE b.id IN (SELECT MAX(b2.id) FROM bonds b2 WHERE b2.sub_contract_id = t.id AND b2.type IN ('performance', 'migrant_worker') GROUP BY b2.type))",
+        expr: bondSummarySql('t'),
       },
+      { alias: 'org_locked', expr: subOrgLockedSql('t') },
+      { alias: 'has_doc_downstream', expr: subDocDownstreamSql('t') },
     ],
     computedFields: [{ name: 'status', expr: SUB_STATUS_SQL }],
+    // 分包签约主体跟随总包；更换所属总包校验零下游（MAIN_CONTRACT_LOCKED）
+    beforeWrite: validateSubContract,
     fields: [
       {
         name: 'org_id',
@@ -250,7 +380,7 @@ const CONFIGS = [
       },
       {
         name: 'vendor_id',
-        label: '分包/供应单位',
+        label: '分包单位',
         type: 'ref',
         required: true,
         ref: COMPANY_REF,
@@ -298,7 +428,25 @@ const CONFIGS = [
       { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
     ],
     autoFill: [
-      { target: 'org_name', source: 'org_id', ref: ORG_REF },
+      // 分包签约主体始终跟随所属总包：总包变更时同步其 org_id 与 org_name 快照
+      {
+        target: 'org_id',
+        source: 'main_contract_id',
+        ref: {
+          table: 'main_contracts',
+          valueColumn: 'id',
+          labelColumn: 'org_id',
+        },
+      },
+      {
+        target: 'org_name',
+        source: 'main_contract_id',
+        ref: {
+          table: 'main_contracts',
+          valueColumn: 'id',
+          labelColumn: 'org_name',
+        },
+      },
       { target: 'vendor_name', source: 'vendor_id', ref: COMPANY_REF },
     ],
   },
@@ -311,7 +459,7 @@ const CONFIGS = [
     labelField: 'payer_name',
     labelFn: receiptLogLabel,
     orgField: 'org_id',
-    keywordColumns: ['t.payer_name', 't.payee_name', 'mc.contract_name'],
+    keywordColumns: ['t.payer_name', 'o.name', 't.acct_name', 'mc.contract_name'],
     orderBy: 't.id DESC',
     joins: [
       {
@@ -369,24 +517,12 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
-        // 不接收客户端提交，由所选总包合同的发包单位自动带出
+        // 缺省取所选总包合同的发包单位；允许客户端提交实际付款方（如银行代付）
         derived: {
           source: 'main_contract_id',
           table: 'main_contracts',
           resultColumn: 'client_name',
-        },
-      },
-      {
-        name: 'payee_name',
-        label: '收款方名称',
-        type: 'string',
-        required: true,
-        maxLength: 200,
-        // 不接收客户端提交，由所选总包合同的承包单位（我方签约主体）自动带出
-        derived: {
-          source: 'main_contract_id',
-          table: 'main_contracts',
-          resultColumn: 'org_name',
+          overridable: true,
         },
       },
       {
@@ -408,10 +544,14 @@ const CONFIGS = [
     moduleKey: 'pay',
     title: '付款',
     table: 'payments',
-    labelField: 'payee_name',
     labelFn: paymentLogLabel,
     orgField: 'org_id',
-    keywordColumns: ['t.payer_name', 't.payee_name', 'sc.contract_name'],
+    keywordColumns: [
+      't.payer_name',
+      'COALESCE(c.name, sc.vendor_name)',
+      't.acct_name',
+      'sc.contract_name',
+    ],
     orderBy: 't.id DESC',
     joins: [
       {
@@ -421,6 +561,10 @@ const CONFIGS = [
       {
         sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
         columns: { sub_contract_name: 'sc.contract_name' },
+      },
+      {
+        sql: 'LEFT JOIN company c ON c.id = sc.vendor_id',
+        columns: { vendor_name: 'COALESCE(c.name, sc.vendor_name)' },
       },
     ],
     // 付款状态自动判定：有实际付款日期 → 已付款，否则已申请
@@ -476,24 +620,12 @@ const CONFIGS = [
         type: 'string',
         required: true,
         maxLength: 200,
-        // 不接收客户端提交，由所选分包合同的签约主体自动带出
+        // 缺省取所选分包合同的签约主体；允许客户端提交实际出款方（如银行代付）
         derived: {
           source: 'sub_contract_id',
           table: 'sub_contracts',
           resultColumn: 'org_name',
-        },
-      },
-      {
-        name: 'payee_name',
-        label: '收款方名称',
-        type: 'string',
-        required: true,
-        maxLength: 200,
-        // 不接收客户端提交，由所选分包合同的分包/供应单位自动带出
-        derived: {
-          source: 'sub_contract_id',
-          table: 'sub_contracts',
-          resultColumn: 'vendor_name',
+          overridable: true,
         },
       },
       { name: 'acct_name', label: '收款账户名', type: 'string', maxLength: 200 },
@@ -686,6 +818,7 @@ const CONFIGS = [
       'sc.contract_name',
     ],
     orderBy: 't.id DESC',
+    beforeWrite: validateBond,
     // 方向筛选：上游=挂总包合同，下游=挂分包合同
     // main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
     extraWhere: (req) => {
@@ -839,7 +972,7 @@ const CONFIGS = [
     labelField: 'name',
     keywordColumns: ['t.name', 't.credit_code'],
     orderBy: 't.id DESC',
-    // 单位关联合同数量：作为发包单位挂总包合同、作为分包/供应单位挂分包合同的条数
+    // 单位关联合同数量：作为发包单位挂总包合同、作为分包单位挂分包合同的条数
     extraColumns: [
       {
         alias: 'main_contract_count',

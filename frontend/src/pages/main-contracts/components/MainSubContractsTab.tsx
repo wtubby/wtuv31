@@ -29,7 +29,8 @@ interface PayRow {
   apply_date?: string | null;
   pay_amt?: string | number | null;
   status?: string | null;
-  payee_name?: string | null;
+  /** 收款方：由分包合同分包单位派生 */
+  vendor_name?: string | null;
 }
 
 const PAY_COLUMNS: TableProps<PayRow>['columns'] = [
@@ -54,10 +55,10 @@ const PAY_COLUMNS: TableProps<PayRow>['columns'] = [
   },
   {
     title: '收款方',
-    dataIndex: 'payee_name',
+    dataIndex: 'vendor_name',
     width: 160,
     ellipsis: true,
-    render: (_, record) => record.payee_name || '-',
+    render: (_, record) => record.vendor_name || '-',
   },
 ];
 
@@ -136,7 +137,7 @@ const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
       ellipsis: true,
     },
     {
-      title: '分包/供应单位',
+      title: '分包单位',
       dataIndex: 'vendor_name',
       width: 150,
       ellipsis: true,

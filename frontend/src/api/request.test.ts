@@ -6,6 +6,7 @@ import {
   ErrorShowType,
   http,
   request,
+  resetUnauthorizedNotice,
   setFeedbackApis,
 } from './request';
 
@@ -33,6 +34,8 @@ describe('api/request', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetUnauthorizedNotice();
+    window.history.pushState({}, '', '/');
     setFeedbackApis({
       message,
       notification,
@@ -43,6 +46,8 @@ describe('api/request', () => {
   afterEach(() => {
     requestSpy.mockRestore();
     setFeedbackApis(null);
+    resetUnauthorizedNotice();
+    window.history.pushState({}, '', '/');
   });
 
   it('成功响应直接返回响应体', async () => {
@@ -133,9 +138,70 @@ describe('api/request', () => {
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
     expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
-    expect(message.error).toHaveBeenCalledWith('登录已失效，请重新登录');
+    expect(message.error).toHaveBeenCalledWith({
+      content: '登录已失效，请重新登录',
+      key: 'auth-unauthorized',
+    });
 
     window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
+  });
+
+  it('并发多个 401 只提示一次登录失效', async () => {
+    const axiosError = Object.assign(new Error('Unauthorized'), {
+      isAxiosError: true,
+      response: { status: 401, data: {} },
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    await expect(request('/api/sub')).rejects.toBe(axiosError);
+    await expect(request('/api/pay')).rejects.toBe(axiosError);
+
+    expect(message.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('已在登录页时 401 不弹提示但仍广播事件', async () => {
+    window.history.pushState({}, '', '/login');
+    const unauthorizedSpy = vi.fn();
+    window.addEventListener('wtu:unauthorized', unauthorizedSpy);
+
+    const axiosError = Object.assign(new Error('Unauthorized'), {
+      isAxiosError: true,
+      response: { status: 401, data: {} },
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
+    expect(message.error).not.toHaveBeenCalled();
+
+    window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
+  });
+
+  it('请求成功后重新允许提示登录失效', async () => {
+    const axiosError = Object.assign(new Error('Unauthorized'), {
+      isAxiosError: true,
+      response: { status: 401, data: {} },
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValueOnce(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(message.error).toHaveBeenCalledTimes(1);
+
+    requestSpy.mockResolvedValueOnce({
+      data: { success: true, data: null },
+    } as never);
+    await request('/api/login/account', { method: 'POST' });
+
+    requestSpy.mockRejectedValueOnce(axiosError);
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(message.error).toHaveBeenCalledTimes(2);
   });
 
   it('HTTP 500 优先提示服务端 errorMessage', async () => {
@@ -149,5 +215,51 @@ describe('api/request', () => {
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
     expect(message.error).toHaveBeenCalledWith('数据库连接失败');
+  });
+
+  it('HTTP 409 无服务端文案时提示刷新后重试', async () => {
+    const axiosError = Object.assign(new Error('Conflict'), {
+      isAxiosError: true,
+      response: { status: 409, data: {} },
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main/1', { method: 'PUT' })).rejects.toBe(
+      axiosError,
+    );
+    expect(message.error).toHaveBeenCalledWith(
+      '数据已被他人修改，请刷新后重试',
+    );
+  });
+
+  it('网络无响应时显示中文连接失败提示', async () => {
+    const axiosError = Object.assign(new Error('Network Error'), {
+      isAxiosError: true,
+      request: {},
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(message.error).toHaveBeenCalledWith(
+      '无法连接服务器，请检查网络或服务状态后重试',
+    );
+  });
+
+  it('请求超时时显示中文超时提示', async () => {
+    const axiosError = Object.assign(new Error('timeout'), {
+      isAxiosError: true,
+      code: 'ECONNABORTED',
+      request: {},
+      config: {},
+      toJSON: () => ({}),
+    });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(message.error).toHaveBeenCalledWith('请求超时，请检查网络后重试');
   });
 });

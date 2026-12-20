@@ -8,6 +8,7 @@ export type InvoiceInDetailRecord = InvoiceDetailRecord;
 export interface InvoiceInDetailDrawerProps {
   open: boolean;
   record: InvoiceInDetailRecord | null;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;

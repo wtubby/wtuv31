@@ -52,6 +52,11 @@ npm run build      # frontend: tsc --noEmit && vite build
 9. **枚举统一**：所有业务状态使用 `wtu_v3` 英文枚举值，中文标签与 Tag 颜色统一从 `frontend/src/constants/enums.ts` 读取，禁止在页面中重复定义状态字典。
 10. **金额与聚合**：金额计算禁止使用 JS 原生 `+ - * /`，统一使用 `decimal.js`；列表统计禁止多个子表同时 `LEFT JOIN` 防止笛卡尔积。
 11. **验证**：每次修改代码后必须在 `frontend/` 执行 `npx tsc --noEmit` 验证零报错；改 antd 代码后执行 `npx antd lint ./src`；涉及 `CrudPage` / `request.ts` 时运行 `npx vitest run`。
+12. **文本链接与动作按钮的职责边界**：
+    - 「内容文本本身即入口」（合同名称、组织名称、公司名称、计数跳转、查看/变更明细等）一律使用 `Typography.Link`；
+    - 「有副作用的动作」（编辑、删除、预览、下载、设为默认、启用/禁用、确认收款等）一律使用 `Button type="link"`，删除类动作保留 `danger`；
+    - 禁止用 `<Button type="link">` 渲染纯数据文本再靠 `padding: 0 / height: 'auto'` 伪装成文本链接；
+    - `Typography.Link` 无 `icon` 属性、无 `danger`（改用 `type="danger"`）、`ellipsis` 只接受布尔值（对象形式会触发 usage 警告），长文本截断改用 `title` 属性。
 
 ## 4. 后端与数据约定
 
@@ -61,6 +66,7 @@ npm run build      # frontend: tsc --noEmit && vite build
 - 数据范围：`admin` 与 `data_scope='all_orgs'` 不受限；`self_org` 仅能查看/操作 `org_id` 等于本人 `org_id` 的数据（通用 CRUD 的列表过滤、新建/更新/删除校验、合同详情、银行账号、options 下拉均已接入）。
 - 数据变更沿用现有 `version` 乐观锁校验与 `op_logs` 操作日志写入，不绕过现有工具直接改表；改表前先评估并保留 SQL 迁移脚本，不破坏现有 `wtu_v3` 数据。
 - 上传根目录与限制以 `sys_settings`（`upload_root`、`upload_max_size_mb`、`upload_allowed_ext`）为准；附件只允许通过后端 `/api/files` 鉴权读写，禁止静态暴露 `uploads/` 目录。
+- 担保摘要统一由 `server/utils/contractSql.mjs` 的 `bondSummarySql(alias)` 生成，格式为 `type:有效状态:到期日`（多条逗号分隔）；有效状态已按到期日派生（状态仍为担保中但 `end_date` 已过的按 expired 处理），前端只解析不重算，解析与判定统一走 `frontend/src/utils/bond.ts`。
 
 ## 5. 提交与工具链
 

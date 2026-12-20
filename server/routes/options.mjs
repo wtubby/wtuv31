@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { visibleOrgId } from '../utils/permissions.mjs';
+import { bondSummarySql } from '../utils/contractSql.mjs';
 
 const router = Router();
 
@@ -13,9 +14,9 @@ const OPTION_SQL = {
   companies:
     "SELECT id AS value, name AS label FROM company WHERE is_active = 1 ORDER BY id ASC",
   'main-contracts':
-    "SELECT mc.id AS value, mc.contract_name AS label, COALESCE(o.name, mc.org_name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC",
+    "SELECT mc.id AS value, mc.contract_name AS label, COALESCE(o.name, mc.org_name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC",
   'sub-contracts':
-    "SELECT sc.id AS value, sc.contract_name AS label, COALESCE(o.name, sc.org_name) AS org_name, COALESCE(c.name, sc.vendor_name) AS vendor_name, sc.contract_amt, (SELECT GROUP_CONCAT(CONCAT(b.type, ':', b.status) ORDER BY b.type SEPARATOR ',') FROM bonds b WHERE b.id IN (SELECT MAX(b2.id) FROM bonds b2 WHERE b2.sub_contract_id = sc.id AND b2.type IN ('performance', 'migrant_worker') GROUP BY b2.type)) AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC",
+    `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(o.name, sc.org_name) AS org_name, COALESCE(c.name, sc.vendor_name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
   'file-modules':
     'SELECT file_module AS value, description AS label, host_scope FROM file_modules ORDER BY file_module ASC',
   'file-tags':
@@ -66,7 +67,7 @@ router.get('/org-accounts/:contractId', async (req, res) => {
   }
 });
 
-/** GET /api/options/company-accounts/:contractId —— 分包合同所属分包/供应单位的正常状态收款账号 */
+/** GET /api/options/company-accounts/:contractId —— 分包合同所属分包单位的正常状态收款账号 */
 router.get('/company-accounts/:contractId', async (req, res) => {
   const contractId = Number(req.params.contractId);
   if (!Number.isInteger(contractId) || contractId <= 0) {
@@ -110,6 +111,55 @@ router.get('/company-accounts/:contractId', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/options/contract-parties/:kind/:id —— 合同的付款方缺省名称
+ * kind: main（总包合同，发包方为付款方）| sub（分包合同，签约主体为付款方）
+ * 返回 { payer_name }，用于新增收付款记录时预填付款方（收款方由合同对方派生，不再落库）
+ */
+router.get('/contract-parties/:kind/:id', async (req, res) => {
+  const contractId = Number(req.params.id);
+  if (!Number.isInteger(contractId) || contractId <= 0) {
+    res.send({
+      success: false,
+      data: null,
+      errorCode: '400',
+      errorMessage: '合同ID不合法',
+    });
+    return;
+  }
+  const kind = req.params.kind === 'main' ? 'main' : 'sub';
+  try {
+    const scope = visibleOrgId(req.currentUser);
+    const scopeSql = scope !== null ? 'AND t.org_id = ?' : '';
+    const sql =
+      kind === 'main'
+        ? `SELECT COALESCE(c.name, t.client_name) AS payer_name
+           FROM main_contracts t
+           LEFT JOIN company c ON c.id = t.client_id
+           WHERE t.id = ? ${scopeSql}`
+        : `SELECT COALESCE(o.name, t.org_name) AS payer_name
+           FROM sub_contracts t
+           LEFT JOIN orgs o ON o.id = t.org_id
+           WHERE t.id = ? ${scopeSql}`;
+    const rows = await query(
+      sql,
+      scope !== null ? [contractId, scope] : [contractId],
+    );
+    res.send({ success: true, data: rows[0] ?? null });
+  } catch (error) {
+    console.error(
+      `[options] contract-parties ${kind} ${contractId} failed:`,
+      error,
+    );
+    res.send({
+      success: false,
+      data: null,
+      errorCode: '500',
+      errorMessage: '获取合同收付双方失败',
+    });
+  }
+});
+
 /** GET /api/options/:key */
 router.get('/:key', async (req, res) => {
   const sql = OPTION_SQL[req.params.key];
@@ -130,7 +180,7 @@ router.get('/:key', async (req, res) => {
         `SELECT mc.id AS value, mc.contract_name AS label,
                 COALESCE(o.name, mc.org_name) AS org_name,
                 COALESCE(mc.client_name, c.name) AS client_name,
-                mc.contract_amt
+                mc.org_id, mc.contract_amt
          FROM main_contracts mc
          LEFT JOIN orgs o ON o.id = mc.org_id
          LEFT JOIN company c ON c.id = mc.client_id
@@ -143,13 +193,8 @@ router.get('/:key', async (req, res) => {
         `SELECT sc.id AS value, sc.contract_name AS label,
                 COALESCE(o.name, sc.org_name) AS org_name,
                 COALESCE(c.name, sc.vendor_name) AS vendor_name,
-                sc.contract_amt,
-                (SELECT GROUP_CONCAT(CONCAT(b.type, ':', b.status) ORDER BY b.type SEPARATOR ',')
-                 FROM bonds b
-                 WHERE b.id IN (SELECT MAX(b2.id) FROM bonds b2
-                                WHERE b2.sub_contract_id = sc.id
-                                  AND b2.type IN ('performance', 'migrant_worker')
-                                GROUP BY b2.type)) AS bond_summary
+                sc.org_id, sc.contract_amt,
+                ${bondSummarySql('sc')} AS bond_summary
          FROM sub_contracts sc
          LEFT JOIN orgs o ON o.id = sc.org_id
          LEFT JOIN company c ON c.id = sc.vendor_id

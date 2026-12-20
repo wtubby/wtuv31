@@ -56,7 +56,7 @@ const SubOverviewTab: React.FC<SubOverviewTabProps> = ({
     },
     {
       key: 'vendor_name',
-      label: '分包/供应单位',
+      label: '分包单位',
       children: contract.vendor_name || '-',
     },
     {

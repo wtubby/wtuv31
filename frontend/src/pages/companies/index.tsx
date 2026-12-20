@@ -63,7 +63,7 @@ const fields: CrudFieldConfig[] = [
     maxLength: 30,
   },
   { name: 'legal_person', label: '法定代表人', type: 'text', maxLength: 50 },
-  { name: 'reg_capital', label: '注册资金', type: 'decimal' },
+  { name: 'reg_capital', label: '注册资金', type: 'decimal', min: 0 },
   { name: 'establish_date', label: '成立时间', type: 'date' },
   { name: 'address', label: '地址', type: 'text', maxLength: 500, span: 24 },
   {
@@ -88,7 +88,8 @@ const fields: CrudFieldConfig[] = [
 const CompanyPage: React.FC = () => {
   const { message } = App.useApp();
   const navigate = useNavigate();
-  const { canAccessModule } = useAuth();
+  const { canAccessModule, canEditModule } = useAuth();
+  const canEdit = canEditModule('company');
   const [detail, setDetail] = useState<CompanyRow | null>(null);
   const [accountSeq, setAccountSeq] = useState(0);
   const crudRef = useRef<CrudPageApi<CompanyRow> | null>(null);
@@ -267,6 +268,7 @@ const CompanyPage: React.FC = () => {
           empty: '还没有单位，点击右上角「新建单位」开始',
         }}
         apiRef={crudRef}
+        canEdit={canEdit}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));
         }}
@@ -283,6 +285,7 @@ const CompanyPage: React.FC = () => {
               record={record}
               refreshToken={accountSeq}
               onChanged={bumpAccounts}
+              readOnly={!canEdit}
             />
           ) : null
         }
@@ -291,10 +294,11 @@ const CompanyPage: React.FC = () => {
         open={Boolean(detail)}
         record={detail}
         onClose={() => setDetail(null)}
-        onEdit={handleDetailEdit}
-        onDelete={handleDetailDelete}
+        onEdit={canEdit ? handleDetailEdit : undefined}
+        onDelete={canEdit ? handleDetailDelete : undefined}
         accountRefreshToken={accountSeq}
         onAccountsChanged={bumpAccounts}
+        canEdit={canEdit}
       />
     </>
   );
