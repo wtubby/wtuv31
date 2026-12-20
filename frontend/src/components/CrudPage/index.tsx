@@ -24,7 +24,14 @@ import {
   Tag,
 } from 'antd';
 import type { FC, ReactNode } from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { RecordBiz } from '@/api/recordFiles';
 import { request } from '@/api/request';
 import RecordFilesField, {
@@ -433,7 +440,21 @@ function CrudPage<T extends Record<string, unknown>>({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [optionsKey, optionsReloadToken]);
-  const hasOptionsError = Object.values(optionsErrors).some(Boolean);
+  // 只判定当前表单仍在使用的选项地址：切走的历史地址若失败会让告警常驻顶部
+  const hasOptionsError = optionsUrls.some((url) => optionsErrors[url]);
+
+  // 选项地址随合同等模板参数变化，缓存按活跃地址裁剪，避免只增不减
+  useEffect(() => {
+    const active = new Set(optionsUrls);
+    const prune = <T,>(prev: Record<string, T>) => {
+      const kept = Object.keys(prev).filter((url) => active.has(url));
+      if (kept.length === Object.keys(prev).length) return prev;
+      return Object.fromEntries(kept.map((url) => [url, prev[url]]));
+    };
+    setOptionsMap(prune);
+    setOptionsErrors(prune);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionsKey]);
 
   const openCreate = () => {
     if (!canEdit) return;
@@ -451,7 +472,9 @@ function CrudPage<T extends Record<string, unknown>>({
     if (saving) return;
     const hasPendingFiles =
       (recordFilesRef.current?.getPendingCount() ?? 0) > 0;
-    if (!form.isFieldsTouched() && !hasPendingFiles) {
+    // OCR 与账户选择走 setFieldsValue 回填，不会标记字段 touched，需单独计入脏判定
+    const hasAutoFilled = ocrFieldsRef.current.size > 0;
+    if (!form.isFieldsTouched() && !hasPendingFiles && !hasAutoFilled) {
       setModalOpen(false);
       return;
     }
@@ -459,7 +482,9 @@ function CrudPage<T extends Record<string, unknown>>({
       title: '放弃未保存的修改？',
       content: hasPendingFiles
         ? '当前表单和暂存附件尚未保存，关闭后这些内容将丢失。'
-        : '当前表单有尚未保存的修改，关闭后这些内容将丢失。',
+        : hasAutoFilled
+          ? '自动带出的内容尚未保存，关闭后这些内容将丢失。'
+          : '当前表单有尚未保存的修改，关闭后这些内容将丢失。',
       okText: '放弃修改',
       cancelText: '继续编辑',
       okButtonProps: { danger: true },
@@ -637,6 +662,15 @@ function CrudPage<T extends Record<string, unknown>>({
       }
 
       let savedRecord: T | null = null;
+      // 联动回调失败只降级提示：记录已落库，不能因此把表单卡在抽屉里
+      let sideEffectFailed = false;
+      const runSideEffect = async (action: () => unknown) => {
+        try {
+          await action();
+        } catch {
+          sideEffectFailed = true;
+        }
+      };
       const id = editing?.[rowKey];
       if (editing && id !== undefined && id !== null) {
         const res = await request<{ success: boolean; data: T }>(
@@ -648,8 +682,9 @@ function CrudPage<T extends Record<string, unknown>>({
         );
         message.success('已更新');
         savedRecord = res?.data ?? null;
-        if (savedRecord) {
-          await onUpdated?.(savedRecord, values);
+        const updated = savedRecord;
+        if (updated) {
+          await runSideEffect(() => onUpdated?.(updated, values));
         }
       } else {
         const res = await request<{ success: boolean; data: T }>(apiBase, {
@@ -659,7 +694,7 @@ function CrudPage<T extends Record<string, unknown>>({
         message.success('已创建');
         savedRecord = res?.data ?? null;
         if (onCreated) {
-          await onCreated(savedRecord, values);
+          await runSideEffect(() => onCreated(savedRecord, values));
         }
       }
       // 新建态暂存的附件在记录保存成功后补传绑定
@@ -679,6 +714,9 @@ function CrudPage<T extends Record<string, unknown>>({
             message.warning(`附件上传失败，请编辑该${title}后重新上传`);
           }
         }
+      }
+      if (sideEffectFailed) {
+        message.warning('数据已保存，但页面刷新失败，请手动刷新');
       }
       setModalOpen(false);
       actionRef.current?.reload();
@@ -711,18 +749,13 @@ function CrudPage<T extends Record<string, unknown>>({
     }
   };
 
-  // 暴露编辑/删除入口，供详情抽屉等外部组件调用
-  useEffect(() => {
-    if (!apiRef) {
-      return;
-    }
-    apiRef.current = {
-      openCreate,
-      openEdit,
-      remove: handleDelete,
-      reload: () => actionRef.current?.reload(),
-    };
-  });
+  // 暴露编辑/删除入口，供详情抽屉等外部组件调用（卸载时由 React 置空，不留过期闭包）
+  useImperativeHandle(apiRef, () => ({
+    openCreate,
+    openEdit,
+    remove: handleDelete,
+    reload: () => actionRef.current?.reload(),
+  }));
 
   const actionColumn: ProColumns<T> = {
     title: '操作',

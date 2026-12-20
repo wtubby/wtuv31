@@ -7,6 +7,7 @@ import multer from 'multer';
 import { pool, query, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
+import { escapeLikeKeyword } from '../utils/normalize.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
 import {
   getModulePermissions,
@@ -17,7 +18,6 @@ import {
 const router = Router();
 router.use(requireAuth);
 
-const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 const CONTENT_TYPES = {
   pdf: 'application/pdf',
   jpg: 'image/jpeg',
@@ -32,7 +32,7 @@ const CONTENT_TYPES = {
   zip: 'application/zip',
 };
 
-const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 /** 业务错误统一格式（JSON 接口默认 HTTP 200 + success:false） */
 export function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
@@ -389,7 +389,7 @@ router.get('/', async (req, res) => {
       where.push(
         '(f.orig_filename LIKE ? OR mc.contract_name LIKE ? OR sc.contract_name LIKE ?)',
       );
-      const kw = `%${String(req.query.search).trim()}%`;
+      const kw = escapeLikeKeyword(req.query.search);
       params.push(kw, kw, kw);
     }
 

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAdmin, requireAuth } from '../middleware/auth.mjs';
+import { escapeLikeKeyword } from '../utils/normalize.mjs';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/', async (req, res) => {
       where.push(
         '(l.record_label LIKE ? OR l.operator_name LIKE ? OR l.record_id = ?)',
       );
-      const kw = `%${String(keyword).trim()}%`;
+      const kw = escapeLikeKeyword(keyword);
       params.push(kw, kw, Number(keyword) || 0);
     }
     if (startDate) {

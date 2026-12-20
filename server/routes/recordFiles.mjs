@@ -33,7 +33,7 @@ import {
 const router = Router();
 router.use(requireAuth);
 
-const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 function assertFileScope(user, orgId) {
   if (!isOrgInScope(user, orgId)) {

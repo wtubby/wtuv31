@@ -10,6 +10,7 @@ import {
 } from '../constants/users.mjs';
 import { pool, query, queryOne } from '../db.mjs';
 import { requireAdmin, requireAuth } from '../middleware/auth.mjs';
+import { escapeLikeKeyword } from '../utils/normalize.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
 
 const router = Router();
@@ -21,7 +22,7 @@ const USER_SELECT = `SELECT u.id, u.username, u.full_name, u.role, u.status, u.o
   u.last_login_at, u.version, u.creator_id, u.created_at, u.updated_at, o.name AS org_name
   FROM users u LEFT JOIN orgs o ON o.id = u.org_id`;
 
-const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 /** 业务错误统一以 HTTP 200 + success:false 返回，前端 errorThrower 弹 errorMessage */
 function fail(res, errorMessage, errorCode = '400') {
@@ -93,7 +94,7 @@ router.get('/', async (req, res) => {
     const params = [];
     if (keyword) {
       where.push('(u.username LIKE ? OR u.full_name LIKE ?)');
-      const kw = `%${String(keyword).trim()}%`;
+      const kw = escapeLikeKeyword(keyword);
       params.push(kw, kw);
     }
     if (role) {

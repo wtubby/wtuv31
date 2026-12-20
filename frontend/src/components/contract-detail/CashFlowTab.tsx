@@ -22,6 +22,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import type { EnumDict } from '@/constants/enums';
 import { enumColor, enumText } from '@/constants/enums';
+import { createAccountRules } from '@/utils/account';
 import { formatCurrencyOrDash } from '@/utils/format';
 import { useContractWrite } from './useContractWrite';
 
@@ -597,24 +598,7 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
               name="acct_name"
               label="账户名称"
               dependencies={['acct_no', 'acct_bank']}
-              rules={[
-                ({ getFieldValue }) => ({
-                  validator: (_, value) => {
-                    const acctNo = String(
-                      getFieldValue('acct_no') ?? '',
-                    ).trim();
-                    const acctBank = String(
-                      getFieldValue('acct_bank') ?? '',
-                    ).trim();
-                    if (!String(value ?? '').trim() && (acctNo || acctBank)) {
-                      return Promise.reject(
-                        new Error('填写收款账号或开户银行时必须填写账户名称'),
-                      );
-                    }
-                    return Promise.resolve();
-                  },
-                }),
-              ]}
+              rules={createAccountRules()}
               style={{ flex: 1, minWidth: 200 }}
             >
               <Input

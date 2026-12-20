@@ -22,7 +22,7 @@ interface AuthContextValue {
   loading: boolean;
   initialized: boolean;
   canAdmin: boolean;
-  /** 预留：后端尚未返回权限数组时保持 null，菜单默认全部可见（与旧版行为一致） */
+  /** 后端 /api/currentUser 返回的模块权限数组；null 表示尚未加载（登录态未知） */
   permissions: ModulePermission[] | null;
   refreshUser: (options?: { silent?: boolean }) => Promise<CurrentUser | null>;
   logout: () => Promise<void>;

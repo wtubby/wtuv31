@@ -18,7 +18,7 @@ export async function requireAuth(req, res, next) {
       'SELECT id, username, full_name, role, status, org_id, data_scope FROM users WHERE id = ? LIMIT 1',
       [userId],
     );
-    if (!user || user.status !== 'active') {
+    if (user?.status !== 'active') {
       res.status(401).send({
         success: false,
         data: null,

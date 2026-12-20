@@ -5,6 +5,13 @@ import { query, queryOne } from '../db.mjs';
 
 const router = Router();
 
+/** 防会话固定：登录换发新的 session，避免复用未认证时的旧 ID */
+function regenerateSession(req) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate((error) => (error ? reject(error) : resolve()));
+  });
+}
+
 /** 读取用户模块权限（管理员默认全部可见/可编辑，其余查 user_permissions） */
 async function loadUserPermissions(user) {
   if (user.role === 'admin') {
@@ -87,7 +94,7 @@ router.post('/login/account', async (req, res) => {
     const passwordMatched =
       user && (await bcrypt.compare(String(password), user.password));
 
-    if (!user || user.status !== 'active' || !passwordMatched) {
+    if (user?.status !== 'active' || !passwordMatched) {
       res.send({
         status: 'error',
         type,
@@ -96,6 +103,7 @@ router.post('/login/account', async (req, res) => {
       return;
     }
 
+    await regenerateSession(req);
     req.session.userId = user.id;
     await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [
       user.id,
@@ -136,7 +144,7 @@ router.get('/currentUser', async (req, res) => {
     );
 
     // 用户被删除或禁用时，直接作废当前会话
-    if (!user || user.status !== 'active') {
+    if (user?.status !== 'active') {
       req.session.destroy(() => {});
       res.status(401).send({
         success: false,

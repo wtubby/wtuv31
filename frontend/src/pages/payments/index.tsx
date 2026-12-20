@@ -22,6 +22,7 @@ import {
   PAYMENT_STATUS_OPTIONS,
 } from '@/constants/enums';
 import { useAuth } from '@/stores/authStore';
+import { createAccountRules } from '@/utils/account';
 import {
   bondItemText,
   bondVisual,
@@ -223,20 +224,7 @@ const fields: CrudFieldConfig[] = [
     readOnly: (values) => Boolean(values.account_picker),
     placeholder: '选择收款账户后自动带出；批量代付/现金等无单一账户时可留空',
     dependencies: ['acct_no', 'acct_bank'],
-    rules: [
-      ({ getFieldValue }) => ({
-        validator: (_, value) => {
-          const acctNo = String(getFieldValue('acct_no') ?? '').trim();
-          const acctBank = String(getFieldValue('acct_bank') ?? '').trim();
-          if (!String(value ?? '').trim() && (acctNo || acctBank)) {
-            return Promise.reject(
-              new Error('填写收款账号或开户银行时必须填写账户名称'),
-            );
-          }
-          return Promise.resolve();
-        },
-      }),
-    ],
+    rules: createAccountRules(),
   },
   {
     name: 'acct_no',

@@ -113,7 +113,7 @@ function mapOcrError(json) {
   return ocrError(`发票识别失败（错误码 ${json?.error_code ?? '未知'}${msg}）`);
 }
 
-async function callVatInvoice(token, field, bodyText) {
+async function callVatInvoice(token, bodyText) {
   return fetchJson(
     `${VAT_INVOICE_URL}?access_token=${encodeURIComponent(token)}`,
     {
@@ -244,13 +244,13 @@ export async function recognizeInvoice({ buffer, ext }) {
   }
 
   let token = await getAccessToken(settings.apiKey, settings.secretKey);
-  let json = await callVatInvoice(token, field, bodyText);
+  let json = await callVatInvoice(token, bodyText);
   if (Number(json?.error_code) === 110 || Number(json?.error_code) === 111) {
     clearAccessToken(settings.apiKey, settings.secretKey);
     token = await getAccessToken(settings.apiKey, settings.secretKey, {
       forceRefresh: true,
     });
-    json = await callVatInvoice(token, field, bodyText);
+    json = await callVatInvoice(token, bodyText);
   }
   if (json?.error_code) {
     throw mapOcrError(json);

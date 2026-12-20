@@ -4,5 +4,8 @@
   ],
   "scripts/**/*.mjs": [
     "npx @biomejs/biome check --write"
+  ],
+  "server/**/*.mjs": [
+    "npx @biomejs/biome check --write"
   ]
 }

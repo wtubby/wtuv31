@@ -71,10 +71,12 @@ function isDateBefore(value, base) {
 }
 
 /**
- * 收付款账户三要素校验：
+ * 收付款账户三要素校验（收款与付款共用）：
+ * acct_* 三列记录的都是「收款方账户」，付款场景即对方收款账户，故文案统一称收款账号。
  * - 填写收款账号或开户银行时，账户名称必填；三者全空允许（现金、批量代付班组等无单一账户场景）
  * - 收款账号 / 开户银行疑似填反校验：
  *   开户银行是长数字串而账号不是纯数字时拦截（历史上曾出现两列录反的错位数据）。
+ * 文案与 frontend/src/utils/account.ts 的默认标签保持一致。
  */
 function validateAccountFields(values) {
   const acctName = String(values.acct_name ?? '').trim();

@@ -5,6 +5,7 @@ import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { RECORD_BIZ_CONFIG, resolveAttachmentHost } from './attachmentHost.mjs';
 import { loadUploadSettings } from './fileSettings.mjs';
+import { escapeLikeKeyword } from './normalize.mjs';
 import {
   buildChanges,
   buildSnapshot,
@@ -18,7 +19,7 @@ import {
   visibleOrgId,
 } from './permissions.mjs';
 
-const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 /** 业务错误统一以 HTTP 200 + success:false 返回，前端 errorThrower 弹 errorMessage */
 function fail(res, errorMessage, errorCode = '400') {
@@ -425,7 +426,7 @@ export function createCrudRouter(config) {
         where.push(
           `(${config.keywordColumns.map((c) => `${c} LIKE ?`).join(' OR ')})`,
         );
-        const kw = `%${keyword}%`;
+        const kw = escapeLikeKeyword(keyword);
         for (let i = 0; i < config.keywordColumns.length; i += 1) {
           params.push(kw);
         }
@@ -821,12 +822,7 @@ export function createCrudRouter(config) {
         }
         merged[field.name] = targetValue;
         if (String(existing[field.name] ?? '') !== String(targetValue ?? '')) {
-          updates.push(`\`${field.name}\` = ?`);
-          params.push(targetValue);
-          changes[field.name] = {
-            before: existing[field.name] ?? null,
-            after: targetValue,
-          };
+          setUpdate(field.name, targetValue, existing[field.name]);
         }
       }
 
@@ -839,12 +835,7 @@ export function createCrudRouter(config) {
           (field) => field.name === computed.name,
         ) ?? { type: 'enum' };
         if (isChanged(computedField, existing[computed.name], nextValue)) {
-          updates.push(`\`${computed.name}\` = ?`);
-          params.push(nextValue);
-          changes[computed.name] = {
-            before: existing[computed.name] ?? null,
-            after: nextValue,
-          };
+          setUpdate(computed.name, nextValue, existing[computed.name]);
         }
       }
 

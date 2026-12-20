@@ -28,15 +28,24 @@ import usersRouter from './routes/users.mjs';
 
 const app = express();
 const PORT = Number(process.env.API_PORT || 3050);
+const IS_PROD = process.env.NODE_ENV === 'production';
 
 app.disable('x-powered-by');
-app.use(express.json());
+// 业务写接口均为 JSON，限制请求体体积挡住超大包；附件与 OCR 走 multipart 不受此限
+app.use(express.json({ limit: '2mb' }));
+
+// 生产环境必须显式配置会话密钥，禁止静默降级到本地开发默认值
+const sessionSecret = process.env.SESSION_SECRET;
+if (IS_PROD && !sessionSecret) {
+  console.error('[server] 启动失败：生产环境必须设置 SESSION_SECRET');
+  process.exit(1);
+}
 
 // 本地开发使用的内存 session；生产环境需替换为 Redis / MySQL store
 app.use(
   session({
     name: 'wtu.sid',
-    secret: process.env.SESSION_SECRET || 'wtu-local-dev-secret',
+    secret: sessionSecret || 'wtu-local-dev-secret',
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -47,30 +56,16 @@ app.use(
   }),
 );
 
-/** 健康检查：同时验证数据库连通性 */
+/** 健康检查：免鉴权，仅暴露存活与数据库连通状态，不返回库名/主机/表数/用户数 */
 app.get('/api/health', async (_req, res) => {
   try {
-    const [[{ tables }]] = await pool.query(
-      'SELECT COUNT(*) AS tables FROM information_schema.tables WHERE table_schema = ?',
-      [process.env.DB_NAME],
-    );
-    const [[{ users }]] = await pool.query(
-      'SELECT COUNT(*) AS users FROM users',
-    );
-    res.send({
-      success: true,
-      data: {
-        database: process.env.DB_NAME,
-        host: `${process.env.DB_HOST}:${process.env.DB_PORT}`,
-        tables,
-        users,
-      },
-    });
+    await pool.query('SELECT 1');
+    res.send({ success: true, data: { status: 'ok', db: 'up' } });
   } catch (error) {
     console.error('[health] database error:', error);
     res.status(500).send({
       success: false,
-      data: null,
+      data: { status: 'degraded', db: 'down' },
       errorCode: '500',
       errorMessage: '数据库连接失败',
     });
@@ -115,18 +110,59 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-async function start() {
-  try {
-    await pool.query('SELECT 1');
-    console.log(
-      `[server] MySQL connected: ${process.env.DB_USER}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}`,
-    );
-  } catch (error) {
-    console.error('[server] MySQL connection failed:', error.message);
+const DB_RETRY_LIMIT = 3;
+const DB_RETRY_DELAY_MS = 500;
+
+/** 启动前探活数据库，失败重试若干次（规避 DB 稍慢于进程启动的场景） */
+async function ensureDatabase() {
+  for (let attempt = 1; attempt <= DB_RETRY_LIMIT; attempt += 1) {
+    try {
+      await pool.query('SELECT 1');
+      console.log(
+        `[server] MySQL connected: ${process.env.DB_USER}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}`,
+      );
+      return true;
+    } catch (error) {
+      console.error(
+        `[server] MySQL connection failed (${attempt}/${DB_RETRY_LIMIT}):`,
+        error.message,
+      );
+      if (attempt < DB_RETRY_LIMIT) {
+        await new Promise((resolve) => setTimeout(resolve, DB_RETRY_DELAY_MS));
+      }
+    }
   }
-  app.listen(PORT, () => {
+  return false;
+}
+
+/** 优雅退出：停止接收新请求后关闭连接池，超时则强制结束 */
+function attachShutdown(server) {
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`[server] received ${signal}, shutting down...`);
+    server.close(() => {
+      pool.end(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+async function start() {
+  // 连不上库就快速失败，不带着空连接池对外提供服务
+  if (!(await ensureDatabase())) {
+    console.error('[server] 启动失败：数据库不可用');
+    process.exit(1);
+  }
+  const server = app.listen(PORT, () => {
     console.log(`[server] API listening on http://localhost:${PORT}`);
   });
+  attachShutdown(server);
 }
 
 start();

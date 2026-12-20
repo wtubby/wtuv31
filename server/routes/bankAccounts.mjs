@@ -32,7 +32,7 @@ async function ensureOwnerAccess(req, res, owner, action) {
 }
 
 const ACCOUNT_STATUS = ['active', 'frozen', 'closed'];
-const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 /** 业务错误统一以 HTTP 200 + success:false 返回 */
 function fail(res, errorMessage, errorCode = '400') {
