@@ -2,6 +2,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.mjs';
+import { bizError, fail } from '../utils/http.mjs';
 import {
   loadOcrSettings,
   OCR_EXT_SET,
@@ -19,23 +20,6 @@ function extOf(filename) {
     .extname(String(filename ?? ''))
     .toLowerCase()
     .slice(1);
-}
-
-function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
-  res.status(httpStatus).send({
-    success: false,
-    data: null,
-    errorCode,
-    errorMessage,
-  });
-}
-
-function bizError(message, errorCode = '400', httpStatus = 200) {
-  const error = new Error(message);
-  error.isBiz = true;
-  error.errorCode = errorCode;
-  error.httpStatus = httpStatus;
-  return error;
 }
 
 /** 内存接收单个识别文件（不落盘） */

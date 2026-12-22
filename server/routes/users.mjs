@@ -10,6 +10,7 @@ import {
 } from '../constants/users.mjs';
 import { pool, query, queryOne } from '../db.mjs';
 import { requireAdmin, requireAuth } from '../middleware/auth.mjs';
+import { fail, parseId } from '../utils/http.mjs';
 import { escapeLikeKeyword } from '../utils/normalize.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
 
@@ -23,16 +24,6 @@ const USER_SELECT = `SELECT u.id, u.username, u.full_name, u.role, u.status, u.o
   FROM users u LEFT JOIN orgs o ON o.id = u.org_id`;
 
 const hasOwn = (obj, key) => Object.hasOwn(obj, key);
-
-/** 业务错误统一以 HTTP 200 + success:false 返回，前端 errorThrower 弹 errorMessage */
-function fail(res, errorMessage, errorCode = '400') {
-  res.send({ success: false, data: null, errorCode, errorMessage });
-}
-
-function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
 
 /** 组织 ID 规范化：空表示 null；非法返回 NaN */
 function normalizeOrgId(value) {

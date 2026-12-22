@@ -20,7 +20,7 @@ export type ModuleKey = (typeof MODULES)[number]['key'];
 export const MODULE_KEYS: string[] = MODULES.map((item) => item.key);
 
 /** 仅管理员可访问的模块（与后端 adminOnly 保持一致） */
-export const ADMIN_ONLY_MODULE_KEYS = ['user', 'system', 'log'] as const;
+const ADMIN_ONLY_MODULE_KEYS = ['user', 'system', 'log'] as const;
 const ADMIN_ONLY_MODULE_SET = new Set<string>(ADMIN_ONLY_MODULE_KEYS);
 
 export interface ModulePermission {

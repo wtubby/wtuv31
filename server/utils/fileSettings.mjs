@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { query } from '../db.mjs';
 
-export const DEFAULT_UPLOAD_ROOT = 'uploads';
-export const DEFAULT_MAX_SIZE_MB = 100;
-export const DEFAULT_ALLOWED_EXTENSIONS = [
+const DEFAULT_UPLOAD_ROOT = 'uploads';
+const DEFAULT_MAX_SIZE_MB = 100;
+const DEFAULT_ALLOWED_EXTENSIONS = [
   'pdf',
   'jpg',
   'jpeg',

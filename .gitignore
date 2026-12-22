@@ -25,6 +25,7 @@ pnpm-debug.log*
 e2e-out/
 playwright-report/
 test-results/
+*.tsbuildinfo
 
 # Editor / OS
 .DS_Store

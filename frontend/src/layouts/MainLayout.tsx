@@ -44,6 +44,7 @@ const SiderArrowIcon: FC = () => (
 const MainLayout: FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { token } = theme.useToken();
   const location = useLocation();
   const navigate = useNavigate();
@@ -77,8 +78,14 @@ const MainLayout: FC = () => {
   const roleLabel = user ? (USER_ROLE[user.access]?.label ?? '用户') : '用户';
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login', { replace: true });
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -155,6 +162,7 @@ const MainLayout: FC = () => {
                       type="text"
                       size="small"
                       icon={<LogoutOutlined />}
+                      loading={loggingOut}
                       onClick={() => void handleLogout()}
                       aria-label="退出登录"
                     />
@@ -204,6 +212,7 @@ const MainLayout: FC = () => {
                       type="text"
                       size="small"
                       icon={<LogoutOutlined />}
+                      loading={loggingOut}
                       onClick={() => void handleLogout()}
                       style={{ flex: 1 }}
                     >

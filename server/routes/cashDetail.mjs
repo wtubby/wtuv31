@@ -7,25 +7,12 @@ import {
   subPaidAmtSql,
   subStatusSql,
 } from '../utils/contractSql.mjs';
+import { fail, parseId } from '../utils/http.mjs';
 import {
   forbidden,
   isOrgInScope,
   requireModulePermission,
 } from '../utils/permissions.mjs';
-
-function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
-  res.status(httpStatus).send({
-    success: false,
-    data: null,
-    errorCode,
-    errorMessage,
-  });
-}
 
 /** 总包合同状态自动计算（与业务模块列表口径一致，定义见 contractSql.mjs） */
 const MAIN_STATUS_EXPR = mainStatusSql('mc');
@@ -37,7 +24,7 @@ const SUB_STATUS_EXPR = subStatusSql('sc', 'mc');
 const MAIN_CONTRACT_SQL = `SELECT mc.id, mc.contract_name, mc.org_id, mc.client_id,
       mc.contract_amt, mc.settle_amt, mc.settle_date,
       COALESCE(mc.client_name, c.name) AS client_name,
-      COALESCE(o.name, mc.org_name) AS org_name,
+      COALESCE(mc.org_name, o.name) AS org_name,
       ${mainReceivedAmtSql('mc')} AS total_received,
       (${MAIN_STATUS_EXPR}) AS status
     FROM main_contracts mc
@@ -63,7 +50,7 @@ const PAYMENT_CONFIG = {
   table: 'payments',
   recordSql: `SELECT t.*, sc.contract_name AS sub_contract_name,
       mc.contract_name AS main_contract_name, o.name AS org_name,
-      COALESCE(c.name, sc.vendor_name) AS vendor_name
+      COALESCE(sc.vendor_name, c.name) AS vendor_name
     FROM payments t
     LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id
     LEFT JOIN main_contracts mc ON mc.id = sc.main_contract_id
@@ -71,8 +58,8 @@ const PAYMENT_CONFIG = {
     LEFT JOIN orgs o ON o.id = t.org_id`,
   contractSql: `SELECT sc.id, sc.contract_name, sc.org_id, sc.vendor_id, sc.main_contract_id,
       sc.contract_amt, sc.settle_amt, sc.settle_date,
-      COALESCE(c.name, sc.vendor_name) AS vendor_name,
-      COALESCE(o.name, sc.org_name) AS org_name,
+      COALESCE(sc.vendor_name, c.name) AS vendor_name,
+      COALESCE(sc.org_name, o.name) AS org_name,
       ${subPaidAmtSql('sc')} AS total_paid,
       (${SUB_STATUS_EXPR}) AS status
     FROM sub_contracts sc

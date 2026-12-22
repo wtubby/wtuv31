@@ -2,17 +2,20 @@ import {
   bondSummarySql,
   mainBondsScopeSql,
   mainDocDownstreamSql,
+  mainFileCountSql,
   mainInvoicedAmtSql,
   mainOrgLockedSql,
   mainReceivedAmtSql,
   mainStatusSql,
   subDocDownstreamSql,
+  subFileCountSql,
   subInvoicedAmtSql,
   subOrgLockedSql,
   subPaidAmtSql,
   subStatusSql,
 } from '../utils/contractSql.mjs';
 import { createCrudRouter } from '../utils/crud.mjs';
+import { validateAccountFields } from '../utils/validation.mjs';
 
 /** 通用外键引用定义 */
 const ORG_REF = {
@@ -37,16 +40,6 @@ const SUB_REF = {
   valueColumn: 'id',
   labelColumn: 'contract_name',
 };
-const FILE_MODULE_REF = {
-  table: 'file_modules',
-  valueColumn: 'file_module',
-  labelColumn: 'description',
-};
-const FILE_TAG_REF = {
-  table: 'file_tags',
-  valueColumn: 'tag_key',
-  labelColumn: 'tag_name',
-};
 
 const CONTRACT_STATUS = ['unsigned', 'in_progress', 'completed', 'finalized'];
 
@@ -70,26 +63,9 @@ function isDateBefore(value, base) {
   return String(value).slice(0, 10) < String(base).slice(0, 10);
 }
 
-/**
- * 收付款账户三要素校验（收款与付款共用）：
- * acct_* 三列记录的都是「收款方账户」，付款场景即对方收款账户，故文案统一称收款账号。
- * - 填写收款账号或开户银行时，账户名称必填；三者全空允许（现金、批量代付班组等无单一账户场景）
- * - 收款账号 / 开户银行疑似填反校验：
- *   开户银行是长数字串而账号不是纯数字时拦截（历史上曾出现两列录反的错位数据）。
- * 文案与 frontend/src/utils/account.ts 的默认标签保持一致。
- */
-function validateAccountFields(values) {
-  const acctName = String(values.acct_name ?? '').trim();
-  const acctNo = String(values.acct_no ?? '').trim();
-  const acctBank = String(values.acct_bank ?? '').trim();
-  if (!acctName && (acctNo || acctBank)) {
-    return { error: '填写收款账号或开户银行时，必须填写账户名称' };
-  }
-  if (!acctNo || !acctBank) return null;
-  if (/^\d{8,}$/.test(acctBank) && !/^\d+$/.test(acctNo)) {
-    return { error: '收款账号与开户银行疑似填反，请核对后重新填写' };
-  }
-  return null;
+/** 字段是否已填写（null / undefined / 空串视为未填） */
+function hasValue(value) {
+  return value !== null && value !== undefined && String(value).trim() !== '';
 }
 
 /**
@@ -114,12 +90,12 @@ function validateReceipt({ values }) {
 
 /**
  * 付款写入校验（新增与编辑共用）：
- * - 付款金额必须大于 0
+ * - 付款金额允许负数（对方多付/操作错误退回冲账），但禁止 0 元
  * - 已付款时实际付款日期必填；有申请日期时不得早于申请日期
  */
 function validatePayment({ values }) {
-  if (!(Number(values.pay_amt) > 0)) {
-    return { error: '付款金额必须大于 0' };
+  if (Number(values.pay_amt) === 0) {
+    return { error: '付款金额不能为 0' };
   }
   if (values.status === 'paid') {
     if (!values.pay_date) {
@@ -166,8 +142,103 @@ function validateInvoiceAmount({ values }) {
   return null;
 }
 
+/**
+ * 合同业务校验（总包 / 分包共用，新增与编辑均生效）：
+ * - 半结算拦截：结算日期与结算金额（> 0）必须同时为空或同时填写，避免 is_settled 口径与页面展示不一致
+ * - 明显倒置日期：竣工不得早于开工、结算日期不得早于开工；总包保修截止不得早于竣工
+ * - 允许先开工后补签（不校验 start_date 与 sign_date 先后）
+ */
+function validateContractCommon(values, { checkWarranty = false } = {}) {
+  const settleAmt = Number(values.settle_amt);
+  const hasSettleAmt = Number.isFinite(settleAmt) && settleAmt > 0;
+  const hasSettleDate = hasValue(values.settle_date);
+  if (hasSettleDate && !hasSettleAmt) {
+    return { error: '填写结算日期时必须同时填写大于 0 的结算金额' };
+  }
+  if (hasSettleAmt && !hasSettleDate) {
+    return { error: '填写结算金额时必须同时填写结算日期' };
+  }
+  if (
+    hasValue(values.start_date) &&
+    hasValue(values.finish_date) &&
+    isDateBefore(values.finish_date, values.start_date)
+  ) {
+    return { error: '竣工日期不能早于开工日期' };
+  }
+  if (
+    hasValue(values.start_date) &&
+    hasValue(values.settle_date) &&
+    isDateBefore(values.settle_date, values.start_date)
+  ) {
+    return { error: '结算日期不能早于开工日期' };
+  }
+  if (
+    checkWarranty &&
+    hasValue(values.finish_date) &&
+    hasValue(values.warranty_date) &&
+    isDateBefore(values.warranty_date, values.finish_date)
+  ) {
+    return { error: '保修截止日期不能早于竣工日期' };
+  }
+  return null;
+}
+
+/** 担保工作流专属字段：仅允许通过登记/退还/续保流程写入，通用 CRUD 不可写 */
+const BOND_LOCKED_FIELDS = [
+  ['actual_form', '实际缴纳形式'],
+  ['actual_amt', '实际缴纳金额'],
+  ['issuer', '开立机构'],
+  ['bond_no', '保函编号'],
+  ['start_date', '生效日期'],
+  ['end_date', '到期日期'],
+  ['close_date', '实际终止日期'],
+  ['refund_amt', '实际退还金额'],
+  ['payer_acct_name', '缴纳方账户名'],
+  ['payer_acct_no', '缴纳方账号'],
+  ['payer_acct_bank', '缴纳方开户银行'],
+  ['payee_acct_name', '收款方账户名'],
+  ['payee_acct_no', '收款方账号'],
+  ['payee_acct_bank', '收款方开户银行'],
+  ['renewed_from_id', '续保来源担保'],
+];
+
 /** 担保必须且只能归属一个合同，签约主体由所选合同约束 */
-async function validateBond({ values, conn }) {
+async function validateBond({ mode, existing, values, conn }) {
+  if (mode === 'create') {
+    if (values.status && values.status !== 'pending') {
+      return { error: '新建担保仅支持「待登记」状态，请通过登记流程办理' };
+    }
+    for (const [field, label] of BOND_LOCKED_FIELDS) {
+      if (hasValue(values[field])) {
+        return { error: `${label}只能通过登记、退还或续保流程填写` };
+      }
+    }
+  }
+  if (mode === 'update' && existing) {
+    if (String(values.status ?? '') !== String(existing.status ?? '')) {
+      return { error: '担保状态只能通过登记、退还或续保流程变更' };
+    }
+    if (existing.status !== 'pending') {
+      for (const [field, label] of [
+        ['main_contract_id', '关联总包合同'],
+        ['sub_contract_id', '关联分包合同'],
+        ['type', '担保类型'],
+      ]) {
+        if (String(values[field] ?? '') !== String(existing[field] ?? '')) {
+          return { error: `非待登记担保不允许修改${label}` };
+        }
+      }
+      if (Number(values.plan_amt ?? 0) !== Number(existing.plan_amt ?? 0)) {
+        return { error: '非待登记担保不允许修改合同约定金额' };
+      }
+      if (
+        String(values.plan_form ?? 'any') !==
+        String(existing.plan_form ?? 'any')
+      ) {
+        return { error: '非待登记担保不允许修改合同约定形式' };
+      }
+    }
+  }
   const mainContractId = Number(values.main_contract_id) || null;
   const subContractId = Number(values.sub_contract_id) || null;
   if (Boolean(mainContractId) === Boolean(subContractId)) {
@@ -192,11 +263,52 @@ async function validateBond({ values, conn }) {
   ) {
     return { error: '到期日期不能早于生效日期' };
   }
+  const accountError =
+    validateAccountFields(values, {
+      prefix: 'payee_acct_',
+      party: '收款方',
+      accountLabel: '收款方账户名',
+    }) ??
+    validateAccountFields(values, {
+      prefix: 'payer_acct_',
+      party: '缴纳方',
+      accountLabel: '缴纳方账户名',
+    });
+  if (accountError) return accountError;
+  if (values.status === 'refunded' && !hasValue(values.close_date)) {
+    return { error: '已退还的担保必须填写实际终止日期' };
+  }
+  if (
+    hasValue(values.refund_amt) &&
+    hasValue(values.actual_amt) &&
+    Number(values.refund_amt) > Number(values.actual_amt)
+  ) {
+    return { error: '实际退还金额不能超过实际缴纳金额' };
+  }
+  return null;
+}
+
+/** 担保删除保护：仅待登记且无后续续保记录的担保允许删除 */
+async function validateBondDelete({ existing, conn }) {
+  const [rows] = await conn.query(
+    'SELECT id FROM bonds WHERE renewed_from_id = ? LIMIT 1',
+    [existing.id],
+  );
+  if (rows.length > 0) {
+    return { error: '该担保已有后续续保记录，不允许删除' };
+  }
+  if (existing.status !== 'pending') {
+    return {
+      error: '仅待登记的担保可以删除，已登记、已退还或已续保的担保不允许删除',
+    };
+  }
   return null;
 }
 
 /** 总包合同编辑校验：我方主体变更需满足零下游引用 */
 async function validateMainContract({ mode, existing, values, conn }) {
+  const commonError = validateContractCommon(values, { checkWarranty: true });
+  if (commonError) return commonError;
   if (mode !== 'update' || !existing) return null;
   if (String(values.org_id ?? '') === String(existing.org_id ?? '')) {
     return null;
@@ -217,6 +329,8 @@ async function validateMainContract({ mode, existing, values, conn }) {
 
 /** 分包合同编辑校验：主体验证跟随总包；更换所属总包需零下游并校验新总包主体启用 */
 async function validateSubContract({ mode, existing, values, conn }) {
+  const commonError = validateContractCommon(values);
+  if (commonError) return commonError;
   if (mode !== 'update' || !existing) return null;
   const mainChanged =
     String(values.main_contract_id ?? '') !==
@@ -279,6 +393,7 @@ const CONFIGS = [
       { alias: 'invoiced_amt', expr: MAIN_INVOICED_AMT_SQL },
       { alias: 'org_locked', expr: mainOrgLockedSql('t') },
       { alias: 'has_doc_downstream', expr: mainDocDownstreamSql('t') },
+      { alias: 'file_count', expr: mainFileCountSql('t') },
     ],
     computedFields: [{ name: 'status', expr: MAIN_STATUS_SQL }],
     // 我方主体变更校验：存在下游引用时拒绝（ORG_LOCKED）
@@ -369,6 +484,7 @@ const CONFIGS = [
       },
       { alias: 'org_locked', expr: subOrgLockedSql('t') },
       { alias: 'has_doc_downstream', expr: subDocDownstreamSql('t') },
+      { alias: 'file_count', expr: subFileCountSql('t') },
     ],
     computedFields: [{ name: 'status', expr: SUB_STATUS_SQL }],
     // 分包签约主体跟随总包；更换所属总包校验零下游（MAIN_CONTRACT_LOCKED）
@@ -561,7 +677,9 @@ const CONFIGS = [
     orgField: 'org_id',
     keywordColumns: [
       't.payer_name',
-      'COALESCE(c.name, sc.vendor_name)',
+      // 合同快照名与单位当前名都可搜到，避免改名后按新名或旧名搜不到
+      'sc.vendor_name',
+      'c.name',
       't.acct_name',
       'sc.contract_name',
     ],
@@ -577,7 +695,7 @@ const CONFIGS = [
       },
       {
         sql: 'LEFT JOIN company c ON c.id = sc.vendor_id',
-        columns: { vendor_name: 'COALESCE(c.name, sc.vendor_name)' },
+        columns: { vendor_name: 'COALESCE(sc.vendor_name, c.name)' },
       },
     ],
     // 付款状态自动判定：有实际付款日期 → 已付款，否则已申请
@@ -618,7 +736,7 @@ const CONFIGS = [
         label: '付款金额',
         type: 'decimal',
         required: true,
-        min: 0,
+        // 允许负数（对方多付/操作错误退回冲账），0 元由 beforeWrite 拦截
       },
       {
         name: 'status',
@@ -837,6 +955,14 @@ const CONFIGS = [
     ],
     orderBy: 't.id DESC',
     beforeWrite: validateBond,
+    beforeDelete: validateBondDelete,
+    // 关联合同竣工日期：用于判断保函到期是否仍属已逾期（项目竣工后不再标逾期）
+    extraColumns: [
+      {
+        alias: 'contract_finish_date',
+        expr: 'COALESCE(mc.finish_date, smc.finish_date)',
+      },
+    ],
     // 方向筛选：上游=挂总包合同，下游=挂分包合同
     // main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
     extraWhere: (req) => {
@@ -883,6 +1009,9 @@ const CONFIGS = [
           sub_contract_name: 'sc.contract_name',
           sub_vendor_name: 'sc.vendor_name',
         },
+      },
+      {
+        sql: 'LEFT JOIN main_contracts smc ON smc.id = sc.main_contract_id',
       },
       {
         sql: 'LEFT JOIN company scc ON scc.id = sc.vendor_id',
@@ -935,56 +1064,110 @@ const CONFIGS = [
         label: '实际缴纳形式',
         type: 'enum',
         enumValues: ['cash', 'letter'],
+        immutable: true,
       },
-      { name: 'actual_amt', label: '实际缴纳金额', type: 'decimal', min: 0 },
+      {
+        name: 'actual_amt',
+        label: '实际缴纳金额',
+        type: 'decimal',
+        min: 0,
+        immutable: true,
+      },
       {
         name: 'status',
         label: '状态',
         type: 'enum',
         default: 'pending',
         enumValues: ['pending', 'in_force', 'refunded', 'expired', 'replaced'],
+        immutable: true,
+      },
+      {
+        name: 'renewed_from_id',
+        label: '续保来源担保',
+        type: 'int',
+        immutable: true,
       },
       {
         name: 'payee_acct_name',
         label: '收款方账户名',
         type: 'string',
         maxLength: 200,
+        immutable: true,
       },
       {
         name: 'payee_acct_no',
         label: '收款方账号',
         type: 'string',
         maxLength: 30,
+        immutable: true,
       },
       {
         name: 'payee_acct_bank',
         label: '收款方开户银行',
         type: 'string',
         maxLength: 200,
+        immutable: true,
       },
-      { name: 'issuer', label: '开立机构', type: 'string', maxLength: 100 },
+      {
+        name: 'issuer',
+        label: '开立机构',
+        type: 'string',
+        maxLength: 100,
+        immutable: true,
+      },
+      {
+        name: 'bond_no',
+        label: '保函编号',
+        type: 'string',
+        maxLength: 64,
+        immutable: true,
+      },
       {
         name: 'payer_acct_name',
         label: '缴纳方账户名',
         type: 'string',
         maxLength: 200,
+        immutable: true,
       },
       {
         name: 'payer_acct_no',
         label: '缴纳方账号',
         type: 'string',
         maxLength: 30,
+        immutable: true,
       },
       {
         name: 'payer_acct_bank',
         label: '缴纳方开户银行',
         type: 'string',
         maxLength: 200,
+        immutable: true,
       },
-      { name: 'start_date', label: '生效日期', type: 'date' },
-      { name: 'end_date', label: '到期日期', type: 'date' },
-      { name: 'close_date', label: '实际终止日期', type: 'date' },
-      { name: 'refund_amt', label: '实际退还金额', type: 'decimal', min: 0 },
+      {
+        name: 'start_date',
+        label: '生效日期',
+        type: 'date',
+        immutable: true,
+      },
+      {
+        name: 'end_date',
+        label: '到期日期',
+        type: 'date',
+        immutable: true,
+      },
+      {
+        name: 'close_date',
+        label: '实际终止日期',
+        type: 'date',
+        immutable: true,
+      },
+      {
+        name: 'refund_amt',
+        label: '实际退还金额',
+        type: 'decimal',
+        min: 0,
+        immutable: true,
+      },
       { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
     ],
   },
@@ -1128,112 +1311,11 @@ const CONFIGS = [
       { name: 'sort_order', label: '排序', type: 'int', default: 0 },
     ],
   },
-
-  /* 11. 文件管理 file → files */
-  {
-    moduleKey: 'file',
-    title: '文件',
-    table: 'files',
-    labelField: 'orig_filename',
-    orgField: 'org_id',
-    keywordColumns: ['t.orig_filename', 't.file_path'],
-    orderBy: 't.id DESC',
-    uniqueRules: [{ key: 'uk_file_path', message: '文件存储路径已存在' }],
-    joins: [
-      {
-        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
-        columns: { org_name: 'o.name' },
-      },
-      {
-        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
-        columns: { main_contract_name: 'mc.contract_name' },
-      },
-      {
-        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
-        columns: { sub_contract_name: 'sc.contract_name' },
-      },
-      {
-        sql: 'LEFT JOIN file_modules fm ON fm.file_module = t.file_module',
-        columns: { file_module_label: 'fm.description' },
-      },
-      {
-        sql: 'LEFT JOIN file_tags ft ON ft.tag_key = t.file_tag',
-        columns: { file_tag_label: 'ft.tag_name' },
-      },
-    ],
-    fields: [
-      {
-        name: 'org_id',
-        label: '签约主体',
-        type: 'ref',
-        required: true,
-        ref: ORG_REF,
-      },
-      {
-        name: 'main_contract_id',
-        label: '归属总包合同',
-        type: 'ref',
-        required: true,
-        ref: MAIN_REF,
-      },
-      {
-        name: 'sub_contract_id',
-        label: '归属分包合同',
-        type: 'ref',
-        ref: SUB_REF,
-      },
-      {
-        name: 'file_module',
-        label: '文件模块',
-        type: 'ref',
-        required: true,
-        ref: FILE_MODULE_REF,
-      },
-      {
-        name: 'file_tag',
-        label: '资料类型',
-        type: 'ref',
-        ref: FILE_TAG_REF,
-      },
-      { name: 'record_id', label: '关联业务记录ID', type: 'int', min: 0 },
-      {
-        name: 'orig_filename',
-        label: '原始文件名',
-        type: 'string',
-        required: true,
-        maxLength: 255,
-      },
-      {
-        name: 'size',
-        label: '文件大小(字节)',
-        type: 'int',
-        default: 0,
-        min: 0,
-      },
-      {
-        name: 'file_type',
-        label: '文件类型',
-        type: 'string',
-        default: '',
-        maxLength: 50,
-      },
-      {
-        name: 'file_path',
-        label: '文件存储路径',
-        type: 'string',
-        required: true,
-        maxLength: 500,
-      },
-      { name: 'remarks', label: '备注', type: 'string', maxLength: 500 },
-    ],
-  },
 ];
 
-/** 挂载全部业务模块路由 */
+/** 挂载全部业务模块路由（文件管理由专用 /api/files 路由实现，不在此列） */
 export function registerBusinessRoutes(app) {
   for (const config of CONFIGS) {
-    // 文件管理已由专用 /api/files 路由实现（含权限、data_scope、乐观锁与物理文件管理），不再挂载通用 CRUD
-    if (config.moduleKey === 'file') continue;
     app.use(`/api/${config.moduleKey}`, createCrudRouter(config));
   }
 }

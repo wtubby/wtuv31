@@ -1,7 +1,6 @@
 import {
   BookOutlined,
   HistoryOutlined,
-  PaperClipOutlined,
   PrinterOutlined,
   SwapOutlined,
   UnorderedListOutlined,
@@ -556,23 +555,34 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
           key: 'contract',
           label: config.contractTabLabel,
           icon: config.contractTabIcon,
-          children:
-            contractLoading && !contractInfo ? (
+          children: (
+            <Flex vertical gap="middle">
+              {contractLoading && !contractInfo ? (
+                <Card>
+                  <Flex justify="center" align="center">
+                    <Spin />
+                  </Flex>
+                </Card>
+              ) : (
+                <ContractInfoCard
+                  contract={contractInfo}
+                  contractName={contractName}
+                  buyerName={buyerName}
+                  sellerName={sellerName}
+                  buyerLabel={config.buyerLabel}
+                  sellerLabel={config.sellerLabel}
+                />
+              )}
               <Card>
-                <Flex justify="center" align="center">
-                  <Spin />
-                </Flex>
+                <RecordFilesField
+                  biz={variant === 'in' ? 'in' : 'out'}
+                  recordId={displayData.id}
+                  readOnly={!canEdit}
+                  layout="cards"
+                />
               </Card>
-            ) : (
-              <ContractInfoCard
-                contract={contractInfo}
-                contractName={contractName}
-                buyerName={buyerName}
-                sellerName={sellerName}
-                buyerLabel={config.buyerLabel}
-                sellerLabel={config.sellerLabel}
-              />
-            ),
+            </Flex>
+          ),
         },
         {
           key: 'history',
@@ -603,20 +613,6 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
                     },
                   };
                 }}
-              />
-            </Card>
-          ),
-        },
-        {
-          key: 'attachments',
-          label: '发票附件',
-          icon: <PaperClipOutlined />,
-          children: (
-            <Card>
-              <RecordFilesField
-                biz={variant === 'in' ? 'in' : 'out'}
-                recordId={displayData.id}
-                readOnly={!canEdit}
               />
             </Card>
           ),

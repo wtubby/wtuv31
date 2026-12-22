@@ -26,6 +26,23 @@ function shouldNotifyUnauthorized(): boolean {
   return true;
 }
 
+function dispatchUnauthorized() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wtu:unauthorized'));
+  }
+}
+
+/**
+ * 广播登录失效事件并按去重规则弹出提示。
+ * 供绕过 request 的 fetch 直连请求（上传/预览/OCR 等）在 HTTP 401 时复用。
+ */
+export function notifyUnauthorized() {
+  dispatchUnauthorized();
+  if (shouldNotifyUnauthorized()) {
+    showMessage('登录已失效，请重新登录', 'error', 'auth-unauthorized');
+  }
+}
+
 /**
  * 由 App 内的桥接组件注入 message/notification 实例，
  * 让请求错误提示能够消费 ConfigProvider 上下文（主题、locale 等）。
@@ -202,11 +219,10 @@ export async function request<T = unknown>(
     const response = axiosError?.response;
     if (response) {
       if (response.status === 401) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('wtu:unauthorized'));
-        }
-        if (!skipErrorHandler && shouldNotifyUnauthorized()) {
-          showMessage('登录已失效，请重新登录', 'error', 'auth-unauthorized');
+        if (skipErrorHandler) {
+          dispatchUnauthorized();
+        } else {
+          notifyUnauthorized();
         }
       } else if (!skipErrorHandler) {
         const serverMessage = (

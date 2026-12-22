@@ -1,11 +1,10 @@
-import { CheckCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
 import type { DescriptionsProps, TableProps } from 'antd';
 import {
   App,
   Button,
   Card,
   DatePicker,
-  Descriptions,
   Empty,
   Flex,
   Form,
@@ -17,38 +16,46 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import type { Dayjs } from 'dayjs';
+import { type Key, useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import type { EnumDict } from '@/constants/enums';
 import { enumColor, enumText } from '@/constants/enums';
 import { createAccountRules } from '@/utils/account';
 import { formatCurrencyOrDash } from '@/utils/format';
+import ContractTabSummary from './ContractTabSummary';
 import { useContractWrite } from './useContractWrite';
 
-export interface CashFlowTabConfig {
+/** 数据来源：接口、合同外键、下拉选项与状态字典 */
+export interface CashFlowSourceConfig {
   /** 接口前缀：/api/receive 或 /api/pay */
   apiBase: string;
   /** 关联合同字段：main_contract_id 或 sub_contract_id */
   contractField: 'main_contract_id' | 'sub_contract_id';
-  /** 合同 ID */
-  contractId: number;
-  /** 到账/付款日期字段名 */
-  dateField: 'rec_date' | 'pay_date';
-  /** 金额字段名 */
-  amountField: 'rec_amt' | 'pay_amt';
-  /** 对方名称字段：收款=付款方 payer_name；付款=收款方 vendor_name（合同分包单位派生） */
-  partyField: 'payer_name' | 'vendor_name';
+  /** 账户台账选项接口（我方组织账户 / 分包单位账户） */
+  accountsUrl: (contractId: number) => string;
+  /** 合同付款方缺省值接口（返回 { payer_name }） */
+  partiesUrl: (contractId: number) => string;
   /** 状态字典 */
   statusDict: EnumDict;
-  /** 账户选项接口（含合同 ID） */
-  accountsUrl: string;
-  /** 合同付款方缺省值接口（返回 { payer_name }） */
-  partiesUrl?: string;
-  /** 申请/请款日期是否必填 */
-  applyDateRequired: boolean;
-  /** 日期先后提示文案 */
-  dateBeforeMessage: string;
+  /** 已完成状态值（收款 received / 付款 paid） */
+  completedStatus: 'received' | 'paid';
+}
+
+/** 字段映射：两表列名差异只体现在这里 */
+export interface CashFlowFieldsConfig {
+  /** 申请/请款日期列（两表同名） */
+  applyDate: 'apply_date';
+  /** 实际日期列：到账日期 rec_date / 付款日期 pay_date */
+  date: 'rec_date' | 'pay_date';
+  /** 金额列：收款 rec_amt / 付款 pay_amt */
+  amount: 'rec_amt' | 'pay_amt';
+  /** 第一行名称列（两表均为 payer_name）：第一行显示该字段，第二行显示收款账户名称 acct_name */
+  party: 'payer_name';
+}
+
+/** 界面文案 */
+export interface CashFlowLabelsConfig {
   /** 记录类型名称（收款记录 / 付款记录） */
   recordLabel: string;
   /** 对方列标题（付款方 / 收款方） */
@@ -69,21 +76,41 @@ export interface CashFlowTabConfig {
   confirmText: string;
   /** 新增动作文案（新增收款 / 新增付款） */
   createText: string;
+  /** 新增表单：付款方输入项 label */
+  partyInputLabel: string;
+  /** 新增表单：付款方输入项 placeholder */
+  partyInputPlaceholder: string;
+}
+
+/** 行为开关 */
+export interface CashFlowBehaviorConfig {
+  /** 新增表单中申请/请款日期是否必填 */
+  applyDateRequired: boolean;
+  /** 列表与确认弹窗是否展示申请/请款日期 */
+  showApplyDate: boolean;
+  /** 新增表单金额是否允许负数（付款支持退回冲账） */
+  allowNegativeAmount: boolean;
+  /** 实际日期早于申请日期时的提示文案 */
+  dateBeforeMessage: string;
+}
+
+export interface CashFlowTabConfig {
+  source: CashFlowSourceConfig;
+  fields: CashFlowFieldsConfig;
+  labels: CashFlowLabelsConfig;
+  behavior: CashFlowBehaviorConfig;
 }
 
 export interface CashFlowTabProps {
   config: CashFlowTabConfig;
+  contractId: number;
   canEdit: boolean;
   onChanged: () => void;
   refreshToken?: number;
-  /** 已完成金额合计 */
-  totalAmt?: string | null;
-  /** 在途金额 */
+  /** 在途金额（全量，不随多选变化） */
   appliedAmt?: string | null;
-  /** 核算基准 */
+  /** 核算基准（比例分母） */
   baseAmt?: string | null;
-  /** 完成比例（%） */
-  totalPct?: number | null;
 }
 
 interface CashFlowRow {
@@ -112,11 +139,6 @@ interface AccountOption {
   acct_bank?: string | null;
 }
 
-interface ConfirmFormValues {
-  rec_date?: Dayjs;
-  pay_date?: Dayjs;
-}
-
 interface CreateFormValues {
   apply_date?: Dayjs;
   rec_date?: Dayjs;
@@ -135,24 +157,25 @@ interface ContractParties {
   payer_name?: string | null;
 }
 
-/** 合同详情内的收/付款记录 Tab（收款与付款共用，差异由 config 声明） */
+/**
+ * 合同详情内的收/付款记录 Tab：
+ * 收款与付款共用同一套渲染与交互，全部差异由 config（数据源 / 字段映射 / 文案 / 行为开关）声明
+ */
 const CashFlowTab: React.FC<CashFlowTabProps> = ({
   config,
+  contractId,
   canEdit,
   onChanged,
   refreshToken,
-  totalAmt,
   appliedAmt,
   baseAmt,
-  totalPct,
 }) => {
+  const { source, fields, labels, behavior } = config;
   const { message } = App.useApp();
   const write = useContractWrite(message, onChanged);
   const [rows, setRows] = useState<CashFlowRow[]>([]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const [loading, setLoading] = useState(false);
-  const [confirmTarget, setConfirmTarget] = useState<CashFlowRow | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmForm] = Form.useForm<ConfirmFormValues>();
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createForm] = Form.useForm<CreateFormValues>();
@@ -161,84 +184,58 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
   const accountPicked = Boolean(Form.useWatch('account_picker', createForm));
 
   const load = useCallback(async () => {
-    if (!config.contractId) return;
+    if (!contractId) return;
     setLoading(true);
     try {
       const res = await request<{ success: boolean; data: CashFlowRow[] }>(
-        config.apiBase,
+        source.apiBase,
         {
           method: 'GET',
           params: {
             current: 1,
             pageSize: 100,
-            [config.contractField]: config.contractId,
+            [source.contractField]: contractId,
           },
         },
       );
-      setRows(res.data ?? []);
+      const list = res.data ?? [];
+      setRows(list);
+      // 默认全选当前列表
+      setSelectedRowKeys(list.map((row) => row.id));
     } catch {
       setRows([]);
+      setSelectedRowKeys([]);
     } finally {
       setLoading(false);
     }
-  }, [config.apiBase, config.contractField, config.contractId]);
+  }, [source.apiBase, source.contractField, contractId]);
 
   useEffect(() => {
     void load();
   }, [load, refreshToken]);
 
-  const openConfirm = (row: CashFlowRow) => {
-    setConfirmTarget(row);
-    confirmForm.setFieldsValue({ [config.dateField]: dayjs() });
-  };
-
-  const handleConfirm = async () => {
-    if (!confirmTarget) return;
-    let values: ConfirmFormValues;
-    try {
-      values = await confirmForm.validateFields();
-    } catch {
-      return;
-    }
-    setConfirming(true);
-    const ok = await write(`${config.apiBase}/${confirmTarget.id}`, {
-      method: 'PUT',
-      data: {
-        version: confirmTarget.version,
-        [config.dateField]: values[config.dateField]?.format('YYYY-MM-DD'),
-      },
-      successText: config.confirmText,
-    });
-    setConfirming(false);
-    if (ok) {
-      setConfirmTarget(null);
-      confirmForm.resetFields();
-    }
-  };
-
   const openCreate = () => {
     createForm.resetFields();
     setCreateOpen(true);
-    request<{ success: boolean; data: AccountOption[] }>(config.accountsUrl, {
-      method: 'GET',
-    })
+    request<{ success: boolean; data: AccountOption[] }>(
+      source.accountsUrl(contractId),
+      { method: 'GET' },
+    )
       .then((res) => setAccounts(res.data ?? []))
       .catch(() => setAccounts([]));
     // 预填合同付款方作为缺省值，用户可改为实际付款方（如第三方代付/银行代付）
-    if (config.partiesUrl) {
-      request<{ success: boolean; data: ContractParties | null }>(
-        config.partiesUrl,
-        { method: 'GET' },
-      )
-        .then((res) => {
-          const parties = res.data;
-          if (!parties) return;
-          createForm.setFieldsValue({
-            payer_name: parties.payer_name ?? undefined,
-          });
-        })
-        .catch(() => undefined);
-    }
+    request<{ success: boolean; data: ContractParties | null }>(
+      source.partiesUrl(contractId),
+      { method: 'GET' },
+    )
+      .then((res) => {
+        const parties = res.data;
+        if (!parties) return;
+        createForm.setFieldsValue({
+          payer_name: parties.payer_name ?? undefined,
+        });
+      })
+      .catch(() => undefined);
   };
 
   const handleAccountChange = (value: number | string | undefined) => {
@@ -267,20 +264,20 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
       return;
     }
     setCreating(true);
-    const ok = await write(config.apiBase, {
+    const ok = await write(source.apiBase, {
       method: 'POST',
       data: {
-        [config.contractField]: config.contractId,
-        apply_date: values.apply_date?.format('YYYY-MM-DD'),
-        [config.dateField]: values[config.dateField]?.format('YYYY-MM-DD'),
-        [config.amountField]: values.amount,
+        [source.contractField]: contractId,
+        [fields.applyDate]: values.apply_date?.format('YYYY-MM-DD'),
+        [fields.date]: values[fields.date]?.format('YYYY-MM-DD'),
+        [fields.amount]: values.amount,
         payer_name: values.payer_name,
         acct_name: values.acct_name || undefined,
         acct_no: values.acct_no || undefined,
         acct_bank: values.acct_bank || undefined,
         remarks: values.remarks || undefined,
       },
-      successText: `${config.recordLabel}已新增`,
+      successText: `${labels.recordLabel}已新增`,
     });
     setCreating(false);
     if (ok) {
@@ -289,15 +286,33 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
     }
   };
 
+  // 已完成合计与完成比例按当前多选记录汇总（仅统计已完成状态），比例分母为核算基准
+  const selectedKeySet = new Set(selectedRowKeys.map((key) => String(key)));
+  const selectedCompletedAmt = rows.reduce((sum, row) => {
+    if (
+      !selectedKeySet.has(String(row.id)) ||
+      row.status !== source.completedStatus
+    ) {
+      return sum;
+    }
+    const amount = Number(row[fields.amount]);
+    return Number.isFinite(amount) ? sum + amount : sum;
+  }, 0);
+  const baseNum = Number(baseAmt);
+  const selectedPct =
+    baseAmt === null || baseAmt === undefined || !(baseNum > 0)
+      ? null
+      : Number(((selectedCompletedAmt / baseNum) * 100).toFixed(2));
+
   const summaryItems: DescriptionsProps['items'] = [
     {
       key: 'total',
-      label: config.totalLabel,
-      children: formatCurrencyOrDash(totalAmt),
+      label: labels.totalLabel,
+      children: formatCurrencyOrDash(selectedCompletedAmt),
     },
     {
       key: 'applied',
-      label: config.appliedLabel,
+      label: labels.appliedLabel,
       children: formatCurrencyOrDash(appliedAmt),
     },
     {
@@ -307,84 +322,89 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
     },
     {
       key: 'pct',
-      label: config.pctLabel,
-      children:
-        totalPct === null || totalPct === undefined
-          ? '-'
-          : `${totalPct.toFixed(2)}%`,
+      label: labels.pctLabel,
+      children: selectedPct === null ? '-' : `${selectedPct.toFixed(2)}%`,
     },
   ];
 
   const columns: TableProps<CashFlowRow>['columns'] = [
+    ...(behavior.showApplyDate
+      ? [
+          {
+            title: labels.applyDateLabel,
+            dataIndex: fields.applyDate,
+            width: 96,
+            align: 'center',
+            render: (_: unknown, record: CashFlowRow) =>
+              record[fields.applyDate] ?? '-',
+          } as NonNullable<TableProps<CashFlowRow>['columns']>[number],
+        ]
+      : []),
     {
-      title: config.applyDateLabel,
-      dataIndex: 'apply_date',
-      width: 100,
-      render: (_, record) => record.apply_date ?? '-',
+      title: labels.dateLabel,
+      dataIndex: fields.date,
+      width: 96,
+      align: 'center',
+      render: (_, record) => record[fields.date] ?? '-',
     },
     {
-      title: config.dateLabel,
-      dataIndex: config.dateField,
-      width: 100,
-      render: (_, record) => record[config.dateField] ?? '-',
-    },
-    {
-      title: config.amountLabel,
-      dataIndex: config.amountField,
+      title: labels.amountLabel,
+      dataIndex: fields.amount,
       width: 120,
       align: 'right',
-      render: (_, record) => record[config.amountField] ?? '-',
+      render: (_, record) => {
+        const value = record[fields.amount];
+        if (value === null || value === undefined) return '-';
+        return (
+          <Typography.Text type={Number(value) < 0 ? 'danger' : undefined}>
+            {value}
+          </Typography.Text>
+        );
+      },
     },
     {
       title: '状态',
       dataIndex: 'status',
-      width: 88,
+      width: 72,
+      align: 'center',
       render: (_, record) => (
-        <Tag color={enumColor(config.statusDict, record.status)}>
-          {enumText(config.statusDict, record.status, record.status ?? '-')}
+        <Tag color={enumColor(source.statusDict, record.status)}>
+          {enumText(source.statusDict, record.status, record.status ?? '-')}
         </Tag>
       ),
     },
     {
-      title: config.partyLabel,
-      dataIndex: config.partyField,
+      title: labels.partyLabel,
+      dataIndex: fields.party,
       width: 150,
-      ellipsis: true,
-      render: (_, record) => record[config.partyField] || '-',
+      render: (_, record) => (
+        // 第一行对方名称，第二行收款账户名称（户名）
+        <Flex vertical style={{ minWidth: 0 }}>
+          <Typography.Text ellipsis>
+            {record[fields.party] || '-'}
+          </Typography.Text>
+          <Typography.Text type="secondary" ellipsis>
+            {record.acct_name || '-'}
+          </Typography.Text>
+        </Flex>
+      ),
     },
     {
       title: '收款账户',
       dataIndex: 'acct_name',
       width: 190,
-      render: (_, record) => {
-        // 账户户名与已展示的对方名称一致时不再重复展示，仅在与对方不同（例外场景）时出现
-        const showAcctName =
-          Boolean(record.acct_name) &&
-          record.acct_name !== record[config.partyField];
-        const hasAccount = Boolean(
-          record.acct_name || record.acct_bank || record.acct_no,
-        );
-        if (!hasAccount) return '-';
-        return (
-          <Flex vertical>
-            {showAcctName ? (
-              <Typography.Text ellipsis>{record.acct_name}</Typography.Text>
-            ) : null}
-            {record.acct_bank ? (
-              <Typography.Text type="secondary" ellipsis>
-                {record.acct_bank}
-              </Typography.Text>
-            ) : null}
-            {record.acct_no ? (
-              <Typography.Text type="secondary" ellipsis>
-                {String(record.acct_no).length > 4
-                  ? `尾号 ${String(record.acct_no).slice(-4)}`
-                  : String(record.acct_no)}
-              </Typography.Text>
-            ) : null}
-          </Flex>
-        );
-      },
+      render: (_, record) => (
+        // 第一行开户银行，第二行账号
+        <Flex vertical style={{ minWidth: 0 }}>
+          <Typography.Text ellipsis>{record.acct_bank || '-'}</Typography.Text>
+          <Typography.Text
+            type="secondary"
+            ellipsis={record.acct_no ? { tooltip: record.acct_no } : false}
+          >
+            {record.acct_no || '-'}
+          </Typography.Text>
+        </Flex>
+      ),
     },
     {
       title: '备注',
@@ -393,51 +413,20 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
       ellipsis: true,
       render: (_, record) => record.remarks || '-',
     },
-    ...(canEdit
-      ? [
-          {
-            title: '操作',
-            key: 'actions',
-            width: 100,
-            render: (_: unknown, record: CashFlowRow) =>
-              record.status === 'applied' ? (
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<CheckCircleOutlined />}
-                  onClick={() => openConfirm(record)}
-                >
-                  {config.confirmText}
-                </Button>
-              ) : (
-                '-'
-              ),
-          } as NonNullable<TableProps<CashFlowRow>['columns']>[number],
-        ]
-      : []),
   ];
-
-  const confirmApplyDate = confirmTarget?.apply_date
-    ? dayjs(confirmTarget.apply_date)
-    : null;
 
   return (
     <Flex vertical gap={12}>
-      <Card variant="borderless" styles={{ body: { padding: '12px 16px' } }}>
-        <Flex justify="space-between" align="center" gap={12} wrap>
-          <Descriptions
-            size="small"
-            colon={false}
-            column={{ xs: 1, sm: 2, lg: 4 }}
-            items={summaryItems}
-          />
-          {canEdit ? (
+      <ContractTabSummary
+        items={summaryItems}
+        extra={
+          canEdit ? (
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {config.createText}
+              {labels.createText}
             </Button>
-          ) : null}
-        </Flex>
-      </Card>
+          ) : null
+        }
+      />
 
       <Card variant="borderless" styles={{ body: { padding: 16 } }}>
         <Table<CashFlowRow>
@@ -446,6 +435,11 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
           loading={loading}
           dataSource={rows}
           columns={columns}
+          rowSelection={{
+            selectedRowKeys,
+            onChange: (keys) => setSelectedRowKeys(keys),
+            columnWidth: 40,
+          }}
           scroll={{ x: 'max-content' }}
           pagination={
             rows.length > 10 ? { pageSize: 10, showSizeChanger: false } : false
@@ -454,7 +448,7 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
             emptyText: (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={`暂无${config.recordLabel}`}
+                description={`暂无${labels.recordLabel}`}
               />
             ),
           }}
@@ -462,45 +456,7 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
       </Card>
 
       <Modal
-        title={config.confirmText}
-        open={Boolean(confirmTarget)}
-        confirmLoading={confirming}
-        okText={config.confirmText}
-        cancelText="取消"
-        onOk={handleConfirm}
-        onCancel={() => setConfirmTarget(null)}
-        destroyOnHidden
-        mask={{ closable: false }}
-      >
-        <Form form={confirmForm} layout="vertical">
-          <Form.Item label={config.applyDateLabel}>
-            <Input value={confirmTarget?.apply_date ?? '-'} disabled />
-          </Form.Item>
-          <Form.Item label={config.amountLabel}>
-            <Input
-              value={confirmTarget?.[config.amountField] ?? '-'}
-              disabled
-            />
-          </Form.Item>
-          <Form.Item
-            name={config.dateField}
-            label={config.dateLabel}
-            rules={[{ required: true, message: `请选择${config.dateLabel}` }]}
-          >
-            <DatePicker
-              style={{ width: '100%' }}
-              disabledDate={(current) =>
-                confirmApplyDate
-                  ? current.isBefore(confirmApplyDate, 'day')
-                  : false
-              }
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      <Modal
-        title={config.createText}
+        title={labels.createText}
         open={createOpen}
         width={640}
         confirmLoading={creating}
@@ -514,14 +470,14 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
         <Form form={createForm} layout="vertical">
           <Flex gap={12} wrap>
             <Form.Item
-              name="apply_date"
-              label={config.applyDateLabel}
+              name={fields.applyDate}
+              label={labels.applyDateLabel}
               rules={
-                config.applyDateRequired
+                behavior.applyDateRequired
                   ? [
                       {
                         required: true,
-                        message: `请选择${config.applyDateLabel}`,
+                        message: `请选择${labels.applyDateLabel}`,
                       },
                     ]
                   : []
@@ -531,17 +487,17 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
               <DatePicker style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item
-              name={config.dateField}
-              label={`${config.dateLabel}（可选）`}
-              dependencies={['apply_date']}
+              name={fields.date}
+              label={`${labels.dateLabel}（可选）`}
+              dependencies={[fields.applyDate]}
               rules={[
                 ({ getFieldValue }) => ({
                   validator: (_, value) => {
-                    const applyDate = getFieldValue('apply_date');
+                    const applyDate = getFieldValue(fields.applyDate);
                     return value &&
                       applyDate &&
                       value.isBefore(applyDate, 'day')
-                      ? Promise.reject(new Error(config.dateBeforeMessage))
+                      ? Promise.reject(new Error(behavior.dateBeforeMessage))
                       : Promise.resolve();
                   },
                 }),
@@ -554,17 +510,29 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
           <Flex gap={12} wrap>
             <Form.Item
               name="amount"
-              label={config.amountLabel}
+              label={labels.amountLabel}
               rules={[
-                { required: true, message: `请输入${config.amountLabel}` },
+                { required: true, message: `请输入${labels.amountLabel}` },
+                ...(behavior.allowNegativeAmount
+                  ? [
+                      {
+                        validator: (_: unknown, value: unknown) =>
+                          Number(value) === 0
+                            ? Promise.reject(
+                                new Error(`${labels.amountLabel}不能为 0`),
+                              )
+                            : Promise.resolve(),
+                      },
+                    ]
+                  : []),
               ]}
               style={{ flex: 1, minWidth: 200 }}
             >
               <InputNumber
                 style={{ width: '100%' }}
-                min={0.01}
+                min={behavior.allowNegativeAmount ? undefined : 0.01}
                 precision={2}
-                placeholder={`请输入${config.amountLabel}`}
+                placeholder={`请输入${labels.amountLabel}`}
               />
             </Form.Item>
             <Form.Item
@@ -583,13 +551,18 @@ const CashFlowTab: React.FC<CashFlowTabProps> = ({
           <Flex gap={12} wrap>
             <Form.Item
               name="payer_name"
-              label="付款方名称"
-              rules={[{ required: true, message: '请填写付款方名称' }]}
+              label={labels.partyInputLabel}
+              rules={[
+                {
+                  required: true,
+                  message: `请填写${labels.partyInputLabel}`,
+                },
+              ]}
               style={{ flex: 1, minWidth: 200 }}
             >
               <Input
                 maxLength={200}
-                placeholder="实际付款方（默认为合同付款方，可改为第三方代付/银行代付）"
+                placeholder={labels.partyInputPlaceholder}
               />
             </Form.Item>
           </Flex>

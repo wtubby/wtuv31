@@ -82,9 +82,14 @@ export function mainBondsScopeSql(bondAlias = 'b', contractIdExpr = 't.id') {
   return `(${bondAlias}.main_contract_id = ${contractIdExpr} OR ${bondAlias}.sub_contract_id IN (SELECT sc.id FROM sub_contracts sc WHERE sc.main_contract_id = ${contractIdExpr}))`;
 }
 
-/** 45 天临期（含已过 end_date 但状态仍为 in_force） */
+/** 45 天临期（含已过 end_date 但状态仍为 in_force，保持既有口径） */
 export function bondNearDueSql(bondAlias = 'b') {
   return `${bondAlias}.status = 'in_force' AND ${bondAlias}.end_date IS NOT NULL AND ${bondAlias}.end_date <= DATE_ADD(CURDATE(), INTERVAL 45 DAY)`;
+}
+
+/** 有效在保：物理状态为担保中且未过期（无到期日视为长期有效） */
+export function bondInForceSql(bondAlias = 'b') {
+  return `${bondAlias}.status = 'in_force' AND (${bondAlias}.end_date IS NULL OR ${bondAlias}.end_date >= CURDATE())`;
 }
 
 /**
@@ -92,7 +97,8 @@ export function bondNearDueSql(bondAlias = 'b') {
  * - 输出格式 type:有效状态:到期日，多条以逗号分隔（如 performance:in_force:2026-12-31）
  * - 代表记录口径：同一类型优先取「担保中且未到期」的一条，其次取「担保中但已到期」的一条，
  *   最后取其他状态中 id 最大的一条（避免重新登记后把仍在保的旧记录顶掉）
- * - 有效状态：状态仍为 in_force 但到期日已过的按 expired 处理，避免物理 status 未维护时漏报过期
+ * - 有效状态：状态仍为 in_force 但到期日已过的，按合同竣工日期区分：
+ *   关联合同已竣工 → expired（已失效），未竣工 → overdue（已逾期），与前端列表/详情口径一致
  */
 export function bondSummarySql(alias = 't') {
   return `(SELECT GROUP_CONCAT(w.pair ORDER BY w.type SEPARATOR ',')
@@ -101,7 +107,11 @@ export function bondSummarySql(alias = 't') {
         CONCAT(
           b.type, ':',
           CASE
-            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date < CURDATE() THEN 'expired'
+            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date < CURDATE() THEN
+              CASE
+                WHEN COALESCE(mc_b.finish_date, mc_s.finish_date) IS NOT NULL THEN 'expired'
+                ELSE 'overdue'
+              END
             ELSE b.status
           END,
           ':', COALESCE(DATE_FORMAT(b.end_date, '%Y-%m-%d'), '')
@@ -115,6 +125,9 @@ export function bondSummarySql(alias = 't') {
           END, b.id DESC
         ) AS rn
       FROM bonds b
+      LEFT JOIN main_contracts mc_b ON mc_b.id = b.main_contract_id
+      LEFT JOIN sub_contracts sc_b ON sc_b.id = b.sub_contract_id
+      LEFT JOIN main_contracts mc_s ON mc_s.id = sc_b.main_contract_id
       WHERE b.sub_contract_id = ${alias}.id
     ) w
     WHERE w.rn = 1)`;
@@ -166,6 +179,16 @@ export const MAIN_ARCHIVE_FILE_MODULE_SQL = sqlLiteralIn(
 export const SUB_ARCHIVE_FILE_MODULE_SQL = sqlLiteralIn(
   SUB_ARCHIVE_FILE_MODULES,
 );
+
+/** 总包合同资料附件数（仅统计归档白名单模块，与详情摘要 / 合同资料 Tab 同源） */
+export function mainFileCountSql(alias = 't') {
+  return `(SELECT COUNT(*) FROM files f WHERE f.main_contract_id = ${alias}.id AND f.file_module IN (${MAIN_ARCHIVE_FILE_MODULE_SQL}))`;
+}
+
+/** 分包合同资料附件数（仅统计归档白名单模块，与详情摘要 / 合同资料 Tab 同源） */
+export function subFileCountSql(alias = 't') {
+  return `(SELECT COUNT(*) FROM files f WHERE f.sub_contract_id = ${alias}.id AND f.file_module IN (${SUB_ARCHIVE_FILE_MODULE_SQL}))`;
+}
 
 /** 操作日志 module 兼容历史旧值（早期写入的是 main-contract / sub-contract） */
 export const MAIN_LOG_MODULES = ['main', 'main-contract'];

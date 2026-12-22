@@ -1,6 +1,7 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
+import type { BondRecord } from '@/api/bonds';
 import type {
   CrudFieldConfig,
   CrudPageApi,
@@ -9,10 +10,8 @@ import type {
 import CrudPage from '@/components/CrudPage';
 import {
   BOND_ACTUAL_FORM,
-  BOND_ACTUAL_FORM_OPTIONS,
   BOND_PLAN_FORM,
   BOND_PLAN_FORM_OPTIONS,
-  BOND_STATUS,
   BOND_STATUS_OPTIONS,
   BOND_TYPE,
   BOND_TYPE_OPTIONS,
@@ -20,28 +19,10 @@ import {
   enumText,
 } from '@/constants/enums';
 import { useAuth } from '@/stores/authStore';
+import { resolveEffectiveStatus } from '@/utils/bond';
 import { formatAmount } from '@/utils/format';
 import BondDetailDrawer from './BondDetailDrawer';
 import CounterpartyName from './CounterpartyName';
-
-interface BondRow {
-  id: number;
-  version: number;
-  org_name?: string | null;
-  main_contract_id?: number | null;
-  main_contract_name?: string | null;
-  main_client_name?: string | null;
-  main_company_name?: string | null;
-  sub_contract_id?: number | null;
-  sub_contract_name?: string | null;
-  sub_vendor_name?: string | null;
-  sub_company_name?: string | null;
-  type: string;
-  status: string;
-  plan_amt?: string | number | null;
-  remarks?: string | null;
-  [key: string]: any;
-}
 
 const fields: CrudFieldConfig[] = [
   {
@@ -104,56 +85,6 @@ const fields: CrudFieldConfig[] = [
     options: BOND_PLAN_FORM_OPTIONS,
   },
   {
-    name: 'status',
-    label: '状态',
-    type: 'select',
-    defaultValue: 'pending',
-    options: BOND_STATUS_OPTIONS,
-  },
-  {
-    name: 'actual_form',
-    label: '实际缴纳形式',
-    type: 'select',
-    options: BOND_ACTUAL_FORM_OPTIONS,
-  },
-  { name: 'actual_amt', label: '实际缴纳金额', type: 'decimal', min: 0 },
-  { name: 'issuer', label: '开立机构', type: 'text', maxLength: 100 },
-  {
-    name: 'payee_acct_name',
-    label: '收款方账户名',
-    type: 'text',
-    maxLength: 200,
-  },
-  { name: 'payee_acct_no', label: '收款方账号', type: 'text', maxLength: 30 },
-  {
-    name: 'payee_acct_bank',
-    label: '收款方开户银行',
-    type: 'text',
-    maxLength: 200,
-  },
-  {
-    name: 'payer_acct_name',
-    label: '缴纳方账户名',
-    type: 'text',
-    maxLength: 200,
-  },
-  { name: 'payer_acct_no', label: '缴纳方账号', type: 'text', maxLength: 30 },
-  {
-    name: 'payer_acct_bank',
-    label: '缴纳方开户银行',
-    type: 'text',
-    maxLength: 200,
-  },
-  { name: 'start_date', label: '生效日期', type: 'date' },
-  {
-    name: 'end_date',
-    label: '到期日期',
-    type: 'date',
-    notBefore: { field: 'start_date', message: '到期日期不能早于生效日期' },
-  },
-  { name: 'close_date', label: '实际终止日期', type: 'date' },
-  { name: 'refund_amt', label: '实际退还金额', type: 'decimal', min: 0 },
-  {
     name: 'remarks',
     label: '备注',
     type: 'textarea',
@@ -193,8 +124,8 @@ const toolbarFilters: CrudToolbarFilter[] = [
 const BondPage: React.FC = () => {
   const { canEditModule } = useAuth();
   const canEdit = canEditModule('bond');
-  const [detail, setDetail] = useState<BondRow | null>(null);
-  const crudRef = useRef<CrudPageApi<BondRow> | null>(null);
+  const [detail, setDetail] = useState<BondRecord | null>(null);
+  const crudRef = useRef<CrudPageApi<BondRecord> | null>(null);
 
   const handleDetailEdit = () => {
     if (detail) {
@@ -212,11 +143,11 @@ const BondPage: React.FC = () => {
     }
   };
 
-  const columns: ProColumns<BondRow>[] = [
+  const columns: ProColumns<BondRecord>[] = [
     {
       title: '生效日期',
       dataIndex: 'start_date',
-      width: 94,
+      width: 100,
       sorter: true,
       search: false,
       render: (_, record) => record.start_date ?? '-',
@@ -224,10 +155,24 @@ const BondPage: React.FC = () => {
     {
       title: '到期日期',
       dataIndex: 'end_date',
-      width: 94,
+      width: 100,
       sorter: true,
       search: false,
       render: (_, record) => record.end_date ?? '-',
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 80,
+      align: 'center',
+      render: (_, record) => {
+        const effective = resolveEffectiveStatus(record);
+        return (
+          <Tag color={effective.color} style={{ margin: 0 }}>
+            {effective.label}
+          </Tag>
+        );
+      },
     },
     {
       title: '关联合同',
@@ -257,7 +202,7 @@ const BondPage: React.FC = () => {
     {
       title: '对手单位',
       dataIndex: 'main_client_name',
-      width: 160,
+      width: 240,
       search: false,
       ellipsis: true,
       render: (_, record) => <CounterpartyName record={record} />,
@@ -276,16 +221,6 @@ const BondPage: React.FC = () => {
         ),
     },
     {
-      title: '状态',
-      dataIndex: 'status',
-      width: 80,
-      render: (_, record) => (
-        <Tag color={enumColor(BOND_STATUS, record.status)}>
-          {enumText(BOND_STATUS, record.status, record.status ?? '-')}
-        </Tag>
-      ),
-    },
-    {
       title: '约定金额',
       dataIndex: 'plan_amt',
       width: 100,
@@ -302,24 +237,26 @@ const BondPage: React.FC = () => {
       render: (_, record) => formatAmount(record.actual_amt),
     },
     {
-      title: '约定形式',
+      title: '约定=?实缴',
       dataIndex: 'plan_form',
-      width: 84,
+      width: 140,
+      align: 'center',
       search: false,
-      render: (_, record) =>
-        record.plan_form
+      render: (_, record) => {
+        if (!record.actual_form) {
+          return '-';
+        }
+        const planText = record.plan_form
           ? enumText(BOND_PLAN_FORM, record.plan_form, record.plan_form)
-          : '-',
-    },
-    {
-      title: '实缴形式',
-      dataIndex: 'actual_form',
-      width: 84,
-      search: false,
-      render: (_, record) =>
-        record.actual_form
-          ? enumText(BOND_ACTUAL_FORM, record.actual_form, record.actual_form)
-          : '-',
+          : '-';
+        const actualText = enumText(
+          BOND_ACTUAL_FORM,
+          record.actual_form,
+          record.actual_form,
+        );
+        const equal = planText === actualText || record.plan_form === 'any';
+        return `${planText}${equal ? '=' : ' ≠ '}${actualText}`;
+      },
     },
     {
       title: '开立机构',
@@ -327,7 +264,21 @@ const BondPage: React.FC = () => {
       width: 140,
       search: false,
       ellipsis: true,
-      render: (_, record) => record.issuer || '-',
+      render: (_, record) => {
+        if (!record.issuer && !record.bond_no) {
+          return '-';
+        }
+        return (
+          <div>
+            <div>{record.issuer || '-'}</div>
+            {record.bond_no ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {record.bond_no}
+              </Typography.Text>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       title: '备注',
@@ -341,13 +292,14 @@ const BondPage: React.FC = () => {
 
   return (
     <>
-      <CrudPage<BondRow>
+      <CrudPage<BondRecord>
         title="担保管理"
         apiBase="/api/bond"
         columns={columns}
         fields={fields}
         formMode="drawer"
-        scrollX={1400}
+        scrollX={1500}
+        tableSize="small"
         modalWidth={760}
         hideActionColumn
         toolbarFilters={toolbarFilters}
@@ -369,6 +321,8 @@ const BondPage: React.FC = () => {
         onClose={() => setDetail(null)}
         onEdit={canEdit ? handleDetailEdit : undefined}
         onDelete={canEdit ? handleDetailDelete : undefined}
+        onSelectRecord={(row) => setDetail(row)}
+        onRefresh={() => crudRef.current?.reload()}
       />
     </>
   );

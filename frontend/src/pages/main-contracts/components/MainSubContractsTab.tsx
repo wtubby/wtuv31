@@ -1,13 +1,14 @@
-import type { TableProps } from 'antd';
-import { Card, Empty, Table, Tag, Typography } from 'antd';
-import type { Key } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import type { DescriptionsProps, TableProps } from 'antd';
+import { Card, Empty, Flex, Table, Tag, Typography } from 'antd';
+import Decimal from 'decimal.js';
+import { type Key, useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
+import ContractTabSummary from '@/components/contract-detail/ContractTabSummary';
 import { enumColor, enumText, SUB_CONTRACT_TYPE } from '@/constants/enums';
+import { formatCurrencyOrDash } from '@/utils/format';
 
 export interface MainSubContractsTabProps {
   mainContractId: number;
-  canAccessPay: boolean;
   refreshToken?: number;
 }
 
@@ -19,60 +20,19 @@ interface SubRow {
   status?: string | null;
   contract_amt?: string | number | null;
   settle_amt?: string | number | null;
+  settle_date?: string | null;
   paid_amt?: string | number | null;
   sign_date?: string | null;
 }
 
-interface PayRow {
-  id: number;
-  pay_date?: string | null;
-  apply_date?: string | null;
-  pay_amt?: string | number | null;
-  status?: string | null;
-  /** 收款方：由分包合同分包单位派生 */
-  vendor_name?: string | null;
-}
-
-const PAY_COLUMNS: TableProps<PayRow>['columns'] = [
-  {
-    title: '申请日期',
-    dataIndex: 'apply_date',
-    width: 100,
-    render: (_, record) => record.apply_date ?? '-',
-  },
-  {
-    title: '付款日期',
-    dataIndex: 'pay_date',
-    width: 100,
-    render: (_, record) => record.pay_date ?? '-',
-  },
-  {
-    title: '付款金额',
-    dataIndex: 'pay_amt',
-    width: 120,
-    align: 'right',
-    render: (_, record) => record.pay_amt ?? '-',
-  },
-  {
-    title: '收款方',
-    dataIndex: 'vendor_name',
-    width: 160,
-    ellipsis: true,
-    render: (_, record) => record.vendor_name || '-',
-  },
-];
-
-/** 总包分包合同 Tab：列表 + 展开懒加载该分包付款明细 */
+/** 总包分包合同 Tab：多选汇总行 + 列表展示 */
 const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
   mainContractId,
-  canAccessPay,
   refreshToken,
 }) => {
   const [rows, setRows] = useState<SubRow[]>([]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const [loading, setLoading] = useState(false);
-  const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
-  const [payMap, setPayMap] = useState<Record<number, PayRow[]>>({});
-  const [payLoading, setPayLoading] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     if (!mainContractId) return;
@@ -89,9 +49,13 @@ const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
           },
         },
       );
-      setRows(res.data ?? []);
+      const list = res.data ?? [];
+      setRows(list);
+      // 默认全选当前列表
+      setSelectedRowKeys(list.map((row) => row.id));
     } catch {
       setRows([]);
+      setSelectedRowKeys([]);
     } finally {
       setLoading(false);
     }
@@ -101,35 +65,54 @@ const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
     void load();
   }, [load, refreshToken]);
 
-  // 摘要刷新后清空已缓存的付款明细，重新展开时再懒加载
-  useEffect(() => {
-    setPayMap({});
-    setPayLoading({});
-  }, [refreshToken]);
+  // 分包总额（按各合同核算基准：已结算取结算金额，否则取合同金额）、已付与比例按当前多选记录汇总
+  const selectedKeySet = new Set(selectedRowKeys.map((key) => String(key)));
+  const selectedBase = rows.reduce((acc, row) => {
+    if (!selectedKeySet.has(String(row.id))) return acc;
+    const settled = Boolean(row.settle_date) && Number(row.settle_amt) > 0;
+    const base = settled ? row.settle_amt : row.contract_amt;
+    return acc.plus(new Decimal(base || 0));
+  }, new Decimal(0));
+  const selectedPaid = rows.reduce((acc, row) => {
+    if (!selectedKeySet.has(String(row.id))) return acc;
+    return acc.plus(new Decimal(row.paid_amt || 0));
+  }, new Decimal(0));
+  const unpaidAmt = selectedBase.minus(selectedPaid);
+  const paidPct = selectedBase.gt(0)
+    ? Number(selectedPaid.div(selectedBase).mul(100).toFixed(2))
+    : null;
 
-  const handleExpand = async (expanded: boolean, record: SubRow) => {
-    setExpandedKeys((prev) =>
-      expanded ? [...prev, record.id] : prev.filter((key) => key !== record.id),
-    );
-    if (!expanded || payMap[record.id]) return;
-    setPayLoading((prev) => ({ ...prev, [record.id]: true }));
-    try {
-      const res = await request<{ success: boolean; data: PayRow[] }>(
-        '/api/pay',
-        {
-          method: 'GET',
-          params: { current: 1, pageSize: 100, sub_contract_id: record.id },
-        },
-      );
-      setPayMap((prev) => ({ ...prev, [record.id]: res.data ?? [] }));
-    } catch {
-      setPayMap((prev) => ({ ...prev, [record.id]: [] }));
-    } finally {
-      setPayLoading((prev) => ({ ...prev, [record.id]: false }));
-    }
-  };
+  const summaryItems: DescriptionsProps['items'] = [
+    {
+      key: 'total',
+      label: '分包总额',
+      children: formatCurrencyOrDash(selectedBase.toNumber()),
+    },
+    {
+      key: 'paid',
+      label: '已付分包款',
+      children: formatCurrencyOrDash(selectedPaid.toNumber()),
+    },
+    {
+      key: 'unpaid',
+      label: '未付分包款',
+      children: formatCurrencyOrDash(unpaidAmt.toNumber()),
+    },
+    {
+      key: 'pct',
+      label: '付款比例',
+      children: paidPct === null ? '-' : `${paidPct.toFixed(2)}%`,
+    },
+  ];
 
   const columns: TableProps<SubRow>['columns'] = [
+    {
+      title: '签约日期',
+      dataIndex: 'sign_date',
+      width: 90,
+      align: 'center',
+      render: (_, record) => record.sign_date ?? '-',
+    },
     {
       title: '分包合同名称',
       dataIndex: 'contract_name',
@@ -146,7 +129,8 @@ const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
     {
       title: '分包类型',
       dataIndex: 'type',
-      width: 100,
+      width: 80,
+      align: 'center',
       render: (_, record) =>
         record.type ? (
           <Tag color={enumColor(SUB_CONTRACT_TYPE, record.type)}>
@@ -177,69 +161,45 @@ const MainSubContractsTab: React.FC<MainSubContractsTabProps> = ({
       align: 'right',
       render: (_, record) => record.paid_amt ?? '-',
     },
-    {
-      title: '签订日期',
-      dataIndex: 'sign_date',
-      width: 100,
-      render: (_, record) => record.sign_date ?? '-',
-    },
   ];
 
   return (
-    <Card variant="borderless" styles={{ body: { padding: 16 } }}>
-      <Typography.Text
-        type="secondary"
-        style={{ display: 'block', marginBottom: 8 }}
-      >
-        点击行首展开可查看该分包的付款明细
-      </Typography.Text>
-      <Table<SubRow>
-        rowKey="id"
-        size="small"
-        loading={loading}
-        dataSource={rows}
-        columns={columns}
-        scroll={{ x: 'max-content' }}
-        pagination={
-          rows.length > 10 ? { pageSize: 10, showSizeChanger: false } : false
+    <Flex vertical gap={12}>
+      <ContractTabSummary
+        items={summaryItems}
+        extra={
+          <Typography.Text type="secondary">
+            共 {rows.length} 份
+          </Typography.Text>
         }
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无分包合同"
-            />
-          ),
-        }}
-        {...(canAccessPay
-          ? {
-              expandable: {
-                expandedRowKeys: expandedKeys,
-                onExpand: handleExpand,
-                expandedRowRender: (record: SubRow) => (
-                  <Table<PayRow>
-                    rowKey="id"
-                    size="small"
-                    loading={Boolean(payLoading[record.id])}
-                    dataSource={payMap[record.id] ?? []}
-                    columns={PAY_COLUMNS}
-                    pagination={false}
-                    scroll={{ x: 'max-content' }}
-                    locale={{
-                      emptyText: (
-                        <Empty
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="该分包暂无付款记录"
-                        />
-                      ),
-                    }}
-                  />
-                ),
-              },
-            }
-          : {})}
       />
-    </Card>
+      <Card variant="borderless" styles={{ body: { padding: 16 } }}>
+        <Table<SubRow>
+          rowKey="id"
+          size="small"
+          loading={loading}
+          dataSource={rows}
+          columns={columns}
+          rowSelection={{
+            selectedRowKeys,
+            onChange: (keys) => setSelectedRowKeys(keys),
+            columnWidth: 40,
+          }}
+          scroll={{ x: 'max-content' }}
+          pagination={
+            rows.length > 10 ? { pageSize: 10, showSizeChanger: false } : false
+          }
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无分包合同"
+              />
+            ),
+          }}
+        />
+      </Card>
+    </Flex>
   );
 };
 

@@ -5,7 +5,7 @@ export const MODULE_LABELS = new Map(
   MODULES.map((item) => [item.key, item.label]),
 );
 
-export function isAdmin(user) {
+function isAdmin(user) {
   return user?.role === 'admin';
 }
 

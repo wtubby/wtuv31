@@ -1,5 +1,6 @@
 import {
   FileProtectOutlined,
+  PaperClipOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
@@ -56,6 +57,8 @@ interface SubContractRow {
   invoiced_amt?: string | number | null;
   /** 服务端汇总的关联担保摘要：type:有效状态:到期日,type:有效状态:到期日 */
   bond_summary?: string | null;
+  /** 服务端统计的合同附件数（归档模块白名单） */
+  file_count?: number | string | null;
   sign_date?: string | null;
   start_date?: string | null;
   finish_date?: string | null;
@@ -207,7 +210,25 @@ const fields: CrudFieldConfig[] = [
   },
   { name: 'sign_date', label: '签约日期', type: 'date' },
   { name: 'settle_amt', label: '结算金额', type: 'decimal', min: 0 },
-  { name: 'settle_date', label: '结算日期', type: 'date' },
+  {
+    name: 'settle_date',
+    label: '结算日期',
+    type: 'date',
+    dependencies: ['settle_amt'],
+    rules: [
+      ({ getFieldValue }) => ({
+        validator: (_rule: unknown, value: unknown) => {
+          const hasDate = Boolean(value);
+          const hasAmt = Number(getFieldValue('settle_amt')) > 0;
+          return hasDate === hasAmt
+            ? Promise.resolve()
+            : Promise.reject(
+                new Error('结算日期与结算金额必须同时填写，且结算金额大于 0'),
+              );
+        },
+      }),
+    ],
+  },
   {
     name: 'remarks',
     label: '备注',
@@ -359,7 +380,7 @@ const SubContractPage: React.FC = () => {
               ? token.colorSuccess
               : visual === 'near_due'
                 ? token.colorWarning
-                : visual === 'expired'
+                : visual === 'expired' || visual === 'overdue'
                   ? token.colorError
                   : token.colorTextDisabled;
           return (
@@ -429,7 +450,7 @@ const SubContractPage: React.FC = () => {
 
   const columns: ProColumns<SubContractRow>[] = [
     {
-      title: '签订日期',
+      title: '签约日期',
       dataIndex: 'sign_date',
       width: 94,
       sorter: true,
@@ -437,22 +458,42 @@ const SubContractPage: React.FC = () => {
       render: (_, record) => record.sign_date ?? '-',
     },
     {
+      title: '状态',
+      dataIndex: 'status',
+      width: 68,
+      render: (_, record) => (
+        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
+          {enumText(CONTRACT_STATUS, record.status, record.status)}
+        </Tag>
+      ),
+    },
+    {
       title: '分包合同名称',
       dataIndex: 'contract_name',
       search: false,
-      render: (_, record) => (
-        <Typography.Paragraph
-          ellipsis={{ rows: 2, tooltip: record.contract_name }}
-          style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
-        >
-          <Typography.Link
-            title={record.contract_name}
-            onClick={() => setDetail(record)}
+      render: (_, record) => {
+        const fileCount = Number(record.file_count) || 0;
+        return (
+          <Typography.Paragraph
+            ellipsis={{ rows: 2, tooltip: record.contract_name }}
+            style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
           >
-            {record.contract_name}
-          </Typography.Link>
-        </Typography.Paragraph>
-      ),
+            {fileCount > 0 ? (
+              <Tooltip title={`已上传 ${fileCount} 个合同附件`}>
+                <PaperClipOutlined
+                  style={{ marginRight: 4, color: token.colorTextSecondary }}
+                />
+              </Tooltip>
+            ) : null}
+            <Typography.Link
+              title={record.contract_name}
+              onClick={() => setDetail(record)}
+            >
+              {record.contract_name}
+            </Typography.Link>
+          </Typography.Paragraph>
+        );
+      },
     },
     {
       title: '签约主体',
@@ -483,16 +524,6 @@ const SubContractPage: React.FC = () => {
       width: 84,
       render: (_, record) =>
         enumText(SUB_CONTRACT_TYPE, record.type, record.type ?? '-'),
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 68,
-      render: (_, record) => (
-        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
-          {enumText(CONTRACT_STATUS, record.status, record.status)}
-        </Tag>
-      ),
     },
 
     {
@@ -563,7 +594,7 @@ const SubContractPage: React.FC = () => {
         }}
         apiRef={crudRef}
         canEdit={canEdit}
-        recordFiles={{ biz: 'sub' }}
+        recordFiles={{ biz: 'sub', dragUpload: true }}
         onUpdated={handleUpdated}
         onCreated={handleCreated}
         beforeSubmit={handleBeforeSubmit}

@@ -3,6 +3,7 @@ import { query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import {
   baseAmtSql,
+  bondInForceSql,
   bondNearDueSql,
   isSettledSql,
   MAIN_ARCHIVE_FILE_MODULE_SQL,
@@ -77,7 +78,7 @@ const MAIN_SUMMARY_SQL = `
     (SELECT COUNT(*) FROM bonds b WHERE ${mainBondsScopeSql('b', 't.id')}) AS __count_bonds,
     (SELECT COUNT(*) FROM files f WHERE f.main_contract_id = t.id AND f.file_module IN (${MAIN_ARCHIVE_FILE_MODULE_SQL})) AS __count_files,
     (SELECT COUNT(*) FROM op_logs l WHERE l.module IN (${MAIN_LOG_MODULE_SQL}) AND l.record_id = t.id) AS __count_op_logs,
-    (SELECT COUNT(*) FROM bonds b2 WHERE ${mainBondsScopeSql('b2', 't.id')} AND b2.status = 'in_force') AS __bonds_in_force,
+    (SELECT COUNT(*) FROM bonds b2 WHERE ${mainBondsScopeSql('b2', 't.id')} AND ${bondInForceSql('b2')}) AS __bonds_in_force,
     (SELECT COUNT(*) FROM bonds b3 WHERE ${mainBondsScopeSql('b3', 't.id')} AND ${bondNearDueSql('b3')}) AS __bonds_near_due,
     ${mainOrgLockedSql('t')} AS __org_locked,
     ${mainDocDownstreamSql('t')} AS __has_doc_downstream
@@ -98,7 +99,7 @@ const SUB_SUMMARY_SQL = `
     (SELECT COUNT(*) FROM bonds b WHERE b.sub_contract_id = t.id) AS __count_bonds,
     (SELECT COUNT(*) FROM files f WHERE f.sub_contract_id = t.id AND f.file_module IN (${SUB_ARCHIVE_FILE_MODULE_SQL})) AS __count_files,
     (SELECT COUNT(*) FROM op_logs l WHERE l.module IN (${SUB_LOG_MODULE_SQL}) AND l.record_id = t.id) AS __count_op_logs,
-    (SELECT COUNT(*) FROM bonds b2 WHERE b2.sub_contract_id = t.id AND b2.status = 'in_force') AS __bonds_in_force,
+    (SELECT COUNT(*) FROM bonds b2 WHERE b2.sub_contract_id = t.id AND ${bondInForceSql('b2')}) AS __bonds_in_force,
     (SELECT COUNT(*) FROM bonds b3 WHERE b3.sub_contract_id = t.id AND ${bondNearDueSql('b3')}) AS __bonds_near_due,
     ${subOrgLockedSql('t')} AS __org_locked,
     ${subDocDownstreamSql('t')} AS __has_doc_downstream,
@@ -106,7 +107,7 @@ const SUB_SUMMARY_SQL = `
     mc.contract_name AS __mc_contract_name,
     (${mainStatusSql('mc')}) AS __mc_status,
     COALESCE(mc.client_name, c.name) AS __mc_client_name,
-    COALESCE(o.name, mc.org_name) AS __mc_org_name,
+    COALESCE(mc.org_name, o.name) AS __mc_org_name,
     mc.contract_amt AS __mc_contract_amt,
     mc.settle_amt AS __mc_settle_amt,
     mc.settle_date AS __mc_settle_date,

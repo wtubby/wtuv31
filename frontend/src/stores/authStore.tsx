@@ -33,6 +33,9 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** 多标签页登出同步键（仅存时间戳，不含任何凭证） */
+const LOGOUT_STORAGE_KEY = 'wtu:logout';
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,6 +92,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === LOGOUT_STORAGE_KEY && event.newValue) {
+        setUser(null);
+        setPermissions(null);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await logoutAccount();
@@ -97,6 +113,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUser(null);
     setPermissions(null);
+    try {
+      // storage 事件不会触发当前标签页，仅通知其他标签页同步退出
+      window.localStorage.setItem(LOGOUT_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // 存储被禁用时忽略：仅影响多标签页同步
+    }
   }, []);
 
   const value = useMemo<AuthContextValue>(() => {

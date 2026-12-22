@@ -1,6 +1,11 @@
 import {
   DeleteOutlined,
   DownloadOutlined,
+  EditOutlined,
+  FileImageOutlined,
+  FilePdfOutlined,
+  InboxOutlined,
+  PaperClipOutlined,
   ScanOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
@@ -11,15 +16,16 @@ import {
   Button,
   Empty,
   Flex,
-  Image,
-  Input,
   Modal,
   Popconfirm,
   Select,
   Space,
+  Spin,
   Table,
   Tag,
+  Tooltip,
   Typography,
+  theme,
   Upload,
 } from 'antd';
 import dayjs from 'dayjs';
@@ -45,6 +51,9 @@ import {
   uploadRecordFile,
 } from '@/api/recordFiles';
 import { request } from '@/api/request';
+import FilePreviewModal from '@/components/FilePreviewModal';
+
+const { Dragger } = Upload;
 
 const PREVIEW_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp']);
 const PREVIEW_PDF_EXTENSIONS = new Set(['pdf']);
@@ -115,6 +124,10 @@ export interface RecordFilesFieldProps {
   deferUpload?: boolean;
   /** 只读模式：保留下载与预览，隐藏全部写操作 */
   readOnly?: boolean;
+  /** 附件上传使用拖拽区域（默认按钮式，按模块逐步启用） */
+  dragUpload?: boolean;
+  /** 附件展示形态：table 表格（默认）/ cards 紧凑卡片（详情页少量附件场景） */
+  layout?: 'table' | 'cards';
   /** OCR 回填成功后回调，参数为实际写入的字段名（供表单联动区分 OCR 来源） */
   onOcrApplied?: (fields: string[]) => void;
 }
@@ -122,7 +135,7 @@ export interface RecordFilesFieldProps {
 /**
  * 业务单据通用附件区：
  * - 新建态（recordId 为空）：文件暂存于本地，保存记录后由 CrudPage 调用 uploadPending 补传
- * - 编辑态：上传立即入库，可预览/下载/编辑资料类型与备注/删除
+ * - 编辑态：上传立即入库，可预览/下载/编辑资料类型/删除
  * - enableOcr 仅发票使用，额外提供「上传发票识别」按钮
  */
 const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
@@ -134,11 +147,14 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       enableOcr = false,
       deferUpload = false,
       readOnly = false,
+      dragUpload = false,
+      layout = 'table',
       onOcrApplied,
     }: RecordFilesFieldProps,
     ref: ForwardedRef<RecordFilesFieldApi>,
   ) => {
     const { message, notification } = App.useApp();
+    const { token } = theme.useToken();
     const [meta, setMeta] = useState<{
       maxSizeMb: number;
       allowedExt: string[];
@@ -166,7 +182,6 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
     const [editOpen, setEditOpen] = useState(false);
     const [editing, setEditing] = useState<RecordFileItem | null>(null);
     const [editTag, setEditTag] = useState<string | undefined>(undefined);
-    const [editRemarks, setEditRemarks] = useState('');
     const [editSaving, setEditSaving] = useState(false);
 
     useEffect(() => {
@@ -456,7 +471,6 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
     const openEdit = (record: RecordFileItem) => {
       setEditing(record);
       setEditTag(record.file_tag ?? undefined);
-      setEditRemarks(record.remarks ?? '');
       setEditOpen(true);
     };
 
@@ -466,7 +480,6 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       try {
         await updateRecordFile(editing.id, {
           file_tag: editTag ?? null,
-          remarks: editRemarks.trim() ? editRemarks.trim() : null,
           version: editing.version,
         });
         message.success('已保存');
@@ -537,26 +550,19 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
 
     const columns: TableProps<DisplayRowItem>['columns'] = [
       {
-        title: '文件名与说明',
+        title: '文件名',
         dataIndex: 'name',
         render: (_, row) => (
-          <Flex vertical gap={2}>
-            <Space size={6} wrap>
-              <Typography.Link
-                ellipsis
-                title={row.name}
-                onClick={() => handlePreview(row)}
-              >
-                {row.name}
-              </Typography.Link>
-              {row.kind === 'pending' ? <Tag>待保存</Tag> : null}
-            </Space>
-            {row.kind === 'saved' && row.saved.remarks ? (
-              <Typography.Text type="secondary" ellipsis>
-                {row.saved.remarks}
-              </Typography.Text>
-            ) : null}
-          </Flex>
+          <Space size={6} wrap>
+            <Typography.Link
+              ellipsis
+              title={row.name}
+              onClick={() => handlePreview(row)}
+            >
+              {row.name}
+            </Typography.Link>
+            {row.kind === 'pending' ? <Tag>待保存</Tag> : null}
+          </Space>
         ),
       },
       {
@@ -655,11 +661,149 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
 
     const canOcr = enableOcr && ocrEnabled && (biz === 'in' || biz === 'out');
 
+    const fileIconOf = (name: string) => {
+      const ext = extOfName(name);
+      if (ext === 'pdf') {
+        return (
+          <FilePdfOutlined style={{ color: token.colorError, fontSize: 16 }} />
+        );
+      }
+      if (PREVIEW_IMAGE_EXTENSIONS.has(ext)) {
+        return (
+          <FileImageOutlined
+            style={{ color: token.colorPrimary, fontSize: 16 }}
+          />
+        );
+      }
+      return (
+        <PaperClipOutlined
+          style={{ color: token.colorTextSecondary, fontSize: 16 }}
+        />
+      );
+    };
+
+    const cardsView = loading ? (
+      <Flex justify="center" style={{ paddingBlock: 12 }}>
+        <Spin />
+      </Flex>
+    ) : displayRows.length === 0 ? (
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无附件" />
+    ) : (
+      <Flex wrap gap="small">
+        {displayRows.map((row) => {
+          const createdAt = row.created_at
+            ? dayjs(row.created_at).format('YYYY-MM-DD HH:mm')
+            : '';
+          const metaText = [formatFileSize(row.size), createdAt]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <Flex
+              key={row.key}
+              vertical
+              gap={6}
+              style={{
+                width: 280,
+                maxWidth: '100%',
+                padding: '8px 10px',
+                border: `1px solid ${token.colorBorderSecondary}`,
+                borderRadius: token.borderRadiusLG,
+                background: token.colorFillQuaternary,
+              }}
+            >
+              <Flex align="center" gap={6}>
+                {fileIconOf(row.name)}
+                <Typography.Link
+                  ellipsis
+                  title={row.name}
+                  style={{ flex: 1, minWidth: 0 }}
+                  onClick={() => handlePreview(row)}
+                >
+                  {row.name}
+                </Typography.Link>
+                {row.kind === 'pending' ? (
+                  <Tag style={{ marginInlineEnd: 0 }}>待保存</Tag>
+                ) : null}
+              </Flex>
+              <Flex align="center" justify="space-between" gap={4}>
+                <Typography.Text
+                  type="secondary"
+                  ellipsis
+                  style={{ fontSize: 12, flex: 1, minWidth: 0 }}
+                >
+                  {metaText}
+                </Typography.Text>
+                <Space size={0}>
+                  {row.kind === 'pending' ? (
+                    readOnly ? null : (
+                      <Tooltip title="移除">
+                        <Button
+                          type="link"
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined />}
+                          aria-label="移除"
+                          onClick={() => removePending(row.pending.uid)}
+                        />
+                      </Tooltip>
+                    )
+                  ) : (
+                    <>
+                      <Tooltip title="下载">
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<DownloadOutlined />}
+                          aria-label="下载"
+                          onClick={() => handleDownload(row.saved)}
+                        />
+                      </Tooltip>
+                      {readOnly ? null : (
+                        <>
+                          <Tooltip title="编辑">
+                            <Button
+                              type="link"
+                              size="small"
+                              icon={<EditOutlined />}
+                              aria-label="编辑"
+                              onClick={() => openEdit(row.saved)}
+                            />
+                          </Tooltip>
+                          <Popconfirm
+                            title="确定删除该附件吗？"
+                            description="将同时删除数据库记录与物理文件"
+                            okText="删除"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={() => handleDelete(row.saved)}
+                          >
+                            <Tooltip title="删除">
+                              <Button
+                                type="link"
+                                size="small"
+                                danger
+                                icon={<DeleteOutlined />}
+                                aria-label="删除"
+                              />
+                            </Tooltip>
+                          </Popconfirm>
+                        </>
+                      )}
+                    </>
+                  )}
+                </Space>
+              </Flex>
+            </Flex>
+          );
+        })}
+      </Flex>
+    );
+
     return (
       <Flex vertical gap="small">
         <Flex justify="space-between" align="center" wrap gap="small">
           <Typography.Text strong>附件资料</Typography.Text>
-          {!readOnly ? (
+          {!readOnly && (canOcr || !dragUpload) ? (
             <Space size="small" wrap>
               {canOcr ? (
                 <Upload
@@ -676,19 +820,47 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
                   </Button>
                 </Upload>
               ) : null}
-              <Upload
-                customRequest={handleUpload}
-                showUploadList={false}
-                multiple
-                accept={acceptExtensions || undefined}
-              >
-                <Button icon={<UploadOutlined />} loading={uploading}>
-                  上传附件
-                </Button>
-              </Upload>
+              {dragUpload ? null : (
+                <Upload
+                  customRequest={handleUpload}
+                  showUploadList={false}
+                  multiple
+                  accept={acceptExtensions || undefined}
+                >
+                  <Button icon={<UploadOutlined />} loading={uploading}>
+                    上传附件
+                  </Button>
+                </Upload>
+              )}
             </Space>
           ) : null}
         </Flex>
+        {!readOnly && dragUpload ? (
+          <Dragger
+            customRequest={handleUpload}
+            showUploadList={false}
+            multiple
+            accept={acceptExtensions || undefined}
+            styles={{ root: { width: '100%' } }}
+          >
+            <p className="ant-upload-drag-icon" style={{ marginBottom: 4 }}>
+              <InboxOutlined style={{ fontSize: 28 }} />
+            </p>
+            <p
+              className="ant-upload-text"
+              style={{ fontSize: 14, marginBottom: 2 }}
+            >
+              点击或将文件拖拽到此区域上传
+            </p>
+            <p className="ant-upload-hint" style={{ marginBottom: 0 }}>
+              {uploading
+                ? '正在上传，请稍候...'
+                : deferUpload
+                  ? '支持单个或批量上传，保存后自动上传'
+                  : '支持单个或批量上传'}
+            </p>
+          </Dragger>
+        ) : null}
         {loadError ? (
           <Alert
             type="error"
@@ -700,6 +872,8 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
               </Button>
             }
           />
+        ) : layout === 'cards' ? (
+          cardsView
         ) : (
           <Table<DisplayRowItem>
             rowKey="key"
@@ -719,37 +893,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
           />
         )}
 
-        {preview?.kind === 'image' ? (
-          <Image
-            src={preview.url}
-            alt={preview.name}
-            style={{ display: 'none' }}
-            preview={{
-              open: true,
-              onOpenChange: (open) => {
-                if (!open) closePreview();
-              },
-            }}
-          />
-        ) : null}
-
-        <Modal
-          title={preview?.kind === 'pdf' ? preview.name : '文件预览'}
-          open={preview?.kind === 'pdf'}
-          width="80%"
-          footer={null}
-          onCancel={closePreview}
-          destroyOnHidden
-          mask={{ closable: false }}
-        >
-          {preview?.kind === 'pdf' ? (
-            <iframe
-              title={preview.name}
-              src={preview.url}
-              style={{ width: '100%', height: '70vh', border: 0 }}
-            />
-          ) : null}
-        </Modal>
+        <FilePreviewModal preview={preview} onClose={closePreview} />
 
         <Modal
           title="编辑附件信息"
@@ -772,15 +916,6 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
               value={editTag}
               onChange={(value) => setEditTag(value)}
               options={tagOptions}
-            />
-            <Typography.Text type="secondary">备注说明</Typography.Text>
-            <Input.TextArea
-              rows={3}
-              maxLength={500}
-              showCount
-              placeholder="请输入备注说明"
-              value={editRemarks}
-              onChange={(event) => setEditRemarks(event.target.value)}
             />
           </Flex>
         </Modal>

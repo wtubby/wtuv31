@@ -11,9 +11,7 @@ import {
   Button,
   Empty,
   Flex,
-  Image,
   Input,
-  Modal,
   Popconfirm,
   Select,
   Space,
@@ -30,6 +28,7 @@ import {
   queryFiles,
   queryFilesMeta,
 } from '@/api/files';
+import FilePreviewModal from '@/components/FilePreviewModal';
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 
@@ -381,37 +380,7 @@ const FilePage: React.FC = () => {
         }}
       />
 
-      {preview?.kind === 'image' ? (
-        <Image
-          src={preview.url}
-          alt={preview.name}
-          style={{ display: 'none' }}
-          preview={{
-            open: true,
-            onOpenChange: (open) => {
-              if (!open) closePreview();
-            },
-          }}
-        />
-      ) : null}
-
-      <Modal
-        title={preview?.kind === 'pdf' ? preview.name : '文件预览'}
-        open={preview?.kind === 'pdf'}
-        width="80%"
-        footer={null}
-        onCancel={closePreview}
-        destroyOnHidden
-        mask={{ closable: false }}
-      >
-        {preview?.kind === 'pdf' ? (
-          <iframe
-            title={preview.name}
-            src={preview.url}
-            style={{ width: '100%', height: '70vh', border: 0 }}
-          />
-        ) : null}
-      </Modal>
+      <FilePreviewModal preview={preview} onClose={closePreview} />
     </Flex>
   );
 };

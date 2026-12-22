@@ -1,4 +1,4 @@
-import { request } from './request';
+import { notifyUnauthorized, request } from './request';
 
 export type HostScope = 'MAIN' | 'SUB' | 'BOTH';
 
@@ -45,7 +45,6 @@ export interface FileItem {
   file_type: string;
   file_path: string;
   version: number;
-  remarks: string | null;
   creator_id: number;
   created_at: string;
   updated_at: string;
@@ -72,7 +71,6 @@ export interface FileListQuery {
 
 export interface FileUpdatePayload {
   file_tag?: string | null;
-  remarks?: string | null;
   version: number;
 }
 
@@ -98,7 +96,7 @@ export async function queryFiles(params: FileListQuery) {
   });
 }
 
-/** 修改资料类型/备注 PATCH /api/files/:id */
+/** 修改资料类型 PATCH /api/files/:id */
 export async function updateFile(id: number, data: FileUpdatePayload) {
   return request<ApiResponse<FileItem>>(`/api/files/${id}`, {
     method: 'PATCH',
@@ -121,6 +119,9 @@ export async function uploadFileRequest(formData: FormData) {
     body: formData,
     credentials: 'include',
   });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   let json: ApiResponse<FileItem[]>;
   try {
     json = (await res.json()) as ApiResponse<FileItem[]>;
@@ -139,6 +140,9 @@ export async function fetchFileBlob(url: string): Promise<Blob> {
     method: 'GET',
     credentials: 'include',
   });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   const contentType = res.headers.get('content-type') || '';
   if (!res.ok || contentType.includes('application/json')) {
     let message = `请求失败（HTTP ${res.status}）`;

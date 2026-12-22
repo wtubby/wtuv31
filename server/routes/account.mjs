@@ -7,7 +7,9 @@ import multer from 'multer';
 import { pool, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
+import { bizError, fail } from '../utils/http.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import { resolvePhysicalPath } from '../utils/paths.mjs';
 
 const router = Router();
 router.use(requireAuth);
@@ -22,37 +24,11 @@ const AVATAR_CONTENT_TYPES = {
   gif: 'image/gif',
 };
 
-/** 业务错误统一格式（JSON 接口默认 HTTP 200 + success:false） */
-function fail(res, errorMessage, errorCode = '400') {
-  res.send({
-    success: false,
-    data: null,
-    errorCode,
-    errorMessage,
-  });
-}
-
-function bizError(errorMessage, errorCode = '400') {
-  const error = new Error(errorMessage);
-  error.isBiz = true;
-  error.errorCode = errorCode;
-  return error;
-}
-
 function extOf(filename) {
   return path
     .extname(String(filename ?? ''))
     .toLowerCase()
     .slice(1);
-}
-
-/** 解析物理文件绝对路径，禁止越出上传根目录 */
-function resolvePhysicalPath(uploadRoot, relativePath) {
-  if (!relativePath) return null;
-  const root = path.resolve(uploadRoot);
-  const abs = path.resolve(root, String(relativePath));
-  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-  return abs;
 }
 
 async function unlinkQuiet(filePath) {
@@ -121,6 +97,8 @@ router.put('/password', async (req, res) => {
       changes: { password: { from: '***', to: '已修改' } },
     });
     await conn.commit();
+    // 本人改密保留当前会话：同步本会话的 tokenVersion，其他旧会话因版本不一致被踢出
+    req.session.tokenVersion = Number(req.session.tokenVersion ?? 0) + 1;
     res.send({ success: true, data: {} });
   } catch (error) {
     if (conn) await conn.rollback().catch(() => {});

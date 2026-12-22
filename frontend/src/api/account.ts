@@ -1,4 +1,4 @@
-import { request } from './request';
+import { notifyUnauthorized, request } from './request';
 
 export interface ChangePasswordPayload {
   oldPassword: string;
@@ -32,6 +32,9 @@ export async function uploadAvatar(file: File) {
     body: formData,
     credentials: 'include',
   });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   let json: UploadAvatarResponse;
   try {
     json = (await res.json()) as UploadAvatarResponse;

@@ -1,7 +1,12 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_OPTIONS,
+} from '../constants/session.mjs';
 import { MODULES } from '../constants/users.mjs';
 import { query, queryOne } from '../db.mjs';
+import { destroySession } from '../middleware/auth.mjs';
 
 const router = Router();
 
@@ -48,6 +53,7 @@ const USER_COLUMNS = [
   'org_id',
   'data_scope',
   'last_login_at',
+  'token_version',
   'version',
 ].join(', ');
 
@@ -77,7 +83,12 @@ function toCurrentUser(row) {
 router.post('/login/account', async (req, res) => {
   const { username, password, type } = req.body ?? {};
   try {
-    if (!username || !password) {
+    if (
+      typeof username !== 'string' ||
+      typeof password !== 'string' ||
+      !username ||
+      !password
+    ) {
       res.send({
         status: 'error',
         type,
@@ -92,7 +103,7 @@ router.post('/login/account', async (req, res) => {
     );
 
     const passwordMatched =
-      user && (await bcrypt.compare(String(password), user.password));
+      user && (await bcrypt.compare(password, user.password));
 
     if (user?.status !== 'active' || !passwordMatched) {
       res.send({
@@ -105,6 +116,7 @@ router.post('/login/account', async (req, res) => {
 
     await regenerateSession(req);
     req.session.userId = user.id;
+    req.session.tokenVersion = Number(user.token_version ?? 0);
     await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [
       user.id,
     ]);
@@ -145,12 +157,26 @@ router.get('/currentUser', async (req, res) => {
 
     // 用户被删除或禁用时，直接作废当前会话
     if (user?.status !== 'active') {
-      req.session.destroy(() => {});
+      await destroySession(req, res);
       res.status(401).send({
         success: false,
         data: { isLogin: false },
         errorCode: '401',
         errorMessage: '账号不存在或已停用',
+      });
+      return;
+    }
+
+    // token_version 变更（改密/管理员重置密码）后，旧会话立即失效
+    if (
+      Number(req.session.tokenVersion ?? 0) !== Number(user.token_version ?? 0)
+    ) {
+      await destroySession(req, res);
+      res.status(401).send({
+        success: false,
+        data: { isLogin: false },
+        errorCode: '401',
+        errorMessage: '登录状态已变更，请重新登录',
       });
       return;
     }
@@ -173,8 +199,11 @@ router.get('/currentUser', async (req, res) => {
 
 /** 退出登录 POST /api/login/outLogin */
 router.post('/login/outLogin', (req, res) => {
-  req.session.destroy(() => {
-    res.clearCookie('wtu.sid');
+  req.session.destroy((error) => {
+    if (error) {
+      console.error('[logout] session destroy failed:', error);
+    }
+    res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTIONS);
     res.send({ success: true, data: {} });
   });
 });

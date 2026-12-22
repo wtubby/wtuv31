@@ -58,7 +58,7 @@ const BOND_ICONS: Record<string, ReactNode> = {
   other: <FileProtectOutlined />,
 };
 
-/** 分包合同选择框右侧的担保状态图标：绿=担保中、橙=临期、红=已过期、灰=其它状态或未登记 */
+/** 分包合同选择框右侧的担保状态图标：绿=担保中、橙=临期、红=已失效/已逾期、灰=其它状态或未登记 */
 function BondStatusSuffix({ summary }: { summary?: unknown }) {
   const { token } = theme.useToken();
   const items = parseBondSummary(summary);
@@ -82,7 +82,7 @@ function BondStatusSuffix({ summary }: { summary?: unknown }) {
             ? token.colorSuccess
             : visual === 'near_due'
               ? token.colorWarning
-              : visual === 'expired'
+              : visual === 'expired' || visual === 'overdue'
                 ? token.colorError
                 : token.colorTextDisabled;
         return (
@@ -187,7 +187,8 @@ const fields: CrudFieldConfig[] = [
     label: '付款金额',
     type: 'decimal',
     required: true,
-    min: 0.01,
+    // 允许负数（对方多付/操作错误退回冲账），禁止 0 元
+    forbidZero: true,
   },
   {
     name: 'contract_amt',
@@ -336,7 +337,13 @@ const PayPage: React.FC = () => {
       width: 110,
       search: false,
       align: 'right',
-      render: (_, record) => formatAmount(record.pay_amt),
+      render: (_, record) => (
+        <Typography.Text
+          type={Number(record.pay_amt) < 0 ? 'danger' : undefined}
+        >
+          {formatAmount(record.pay_amt)}
+        </Typography.Text>
+      ),
     },
     {
       title: '付款方',

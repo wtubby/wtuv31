@@ -130,6 +130,8 @@ export interface CrudPageProps<T extends Record<string, unknown>> {
   recordFiles?: {
     biz: RecordBiz;
     enableOcr?: boolean;
+    /** 附件上传使用拖拽区域（默认按钮式，按模块逐步启用） */
+    dragUpload?: boolean;
   };
   /** 工具栏内联筛选（配置后隐藏顶部搜索表单，筛选值变化自动回第一页并重新查询） */
   toolbarFilters?: CrudToolbarFilter[];
@@ -940,6 +942,7 @@ function CrudPage<T extends Record<string, unknown>>({
         ref={recordFilesRef}
         biz={recordFiles.biz}
         enableOcr={recordFiles.enableOcr}
+        dragUpload={recordFiles.dragUpload}
         readOnly={!canEdit}
         recordId={
           editing && editing[rowKey] !== undefined && editing[rowKey] !== null

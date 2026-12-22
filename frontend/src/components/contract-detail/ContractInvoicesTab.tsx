@@ -1,18 +1,18 @@
-import type { TableProps } from 'antd';
+import type { DescriptionsProps, TableProps } from 'antd';
 import { Alert, Button, Card, Empty, Flex, Table, Tag, Typography } from 'antd';
 import Decimal from 'decimal.js';
-import { useCallback, useEffect, useState } from 'react';
+import { type Key, useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import { formatCurrency, formatCurrencyOrDash } from '@/utils/format';
+import ContractTabSummary from './ContractTabSummary';
 
 export interface ContractInvoicesTabProps {
   /** 销项 /api/out 或进项 /api/in */
   apiBase: '/api/out' | '/api/in';
   filterKey: 'main_contract_id' | 'sub_contract_id';
   contractId: number;
-  /** summary 返回的净额（含红冲负数） */
-  netAmt?: string | null;
-  pct?: number | null;
+  /** 核算基准（比例分母） */
+  baseAmt?: string | null;
   refreshToken?: number;
 }
 
@@ -27,19 +27,18 @@ interface InvoiceRow {
   remarks?: string | null;
 }
 
-/** 合同发票 Tab（销项 / 进项共用）：红冲负数高亮 + 净额小计 */
+/** 合同发票 Tab（销项 / 进项共用）：红冲负数高亮 + 多选净额汇总行 */
 const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
   apiBase,
   filterKey,
   contractId,
-  netAmt,
-  pct,
+  baseAmt,
   refreshToken,
 }) => {
   const [rows, setRows] = useState<InvoiceRow[]>([]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [current, setCurrent] = useState(1);
   const [total, setTotal] = useState(0);
 
   const load = useCallback(async () => {
@@ -53,54 +52,85 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
         total: number;
       }>(apiBase, {
         method: 'GET',
-        params: { current, pageSize: 10, [filterKey]: contractId },
+        params: { current: 1, pageSize: 100, [filterKey]: contractId },
       });
-      setRows(res.data ?? []);
+      const list = res.data ?? [];
+      setRows(list);
+      // 默认全选当前列表
+      setSelectedRowKeys(list.map((row) => row.id));
       setTotal(res.total ?? 0);
     } catch {
       setLoadError(true);
+      setRows([]);
+      setSelectedRowKeys([]);
     } finally {
       setLoading(false);
     }
-  }, [apiBase, filterKey, contractId, current]);
+  }, [apiBase, filterKey, contractId]);
 
   useEffect(() => {
     void load();
   }, [load, refreshToken]);
 
-  // 切换合同时回到第一页，避免沿用上一份数据的页码导致空页
-  useEffect(() => {
-    setCurrent(1);
-  }, [apiBase, filterKey, contractId]);
-
-  const localNet = rows
+  // 净额小计与比例按当前多选记录汇总（含红冲负数），比例分母为核算基准
+  const selectedKeySet = new Set(selectedRowKeys.map((key) => String(key)));
+  const selectedNet = rows
     .reduce(
-      (acc, row) => acc.plus(new Decimal(row.inv_amt || 0)),
+      (acc, row) =>
+        selectedKeySet.has(String(row.id))
+          ? acc.plus(new Decimal(row.inv_amt || 0))
+          : acc,
       new Decimal(0),
     )
     .toNumber();
-  const netText =
-    netAmt === null || netAmt === undefined
-      ? formatCurrency(localNet)
-      : formatCurrencyOrDash(netAmt);
-  const netLabel =
-    (netAmt === null || netAmt === undefined) && total > rows.length
-      ? '本页净额小计'
-      : '净额小计';
+  const baseNum = Number(baseAmt);
+  const hasBase =
+    baseAmt !== null && baseAmt !== undefined && Number.isFinite(baseNum);
+  const selectedPct =
+    hasBase && baseNum > 0
+      ? Number(((selectedNet / baseNum) * 100).toFixed(2))
+      : null;
+  const selectedDiff = hasBase
+    ? new Decimal(baseNum).minus(selectedNet).toNumber()
+    : null;
+
+  const summaryItems: DescriptionsProps['items'] = [
+    {
+      key: 'net',
+      label: '开票净额合计',
+      children: formatCurrencyOrDash(selectedNet),
+    },
+    {
+      key: 'diff',
+      label: '开票差额',
+      children: formatCurrencyOrDash(selectedDiff),
+    },
+    {
+      key: 'base',
+      label: '核算基准',
+      children: formatCurrencyOrDash(baseAmt),
+    },
+    {
+      key: 'pct',
+      label: '开票比例',
+      children: selectedPct === null ? '-' : `${selectedPct.toFixed(2)}%`,
+    },
+  ];
 
   const columns: TableProps<InvoiceRow>['columns'] = [
+    {
+      title: '开票日期',
+      dataIndex: 'inv_date',
+      width: 100,
+      align: 'center',
+      render: (_, record) => record.inv_date ?? '-',
+    },
     {
       title: '发票号码',
       dataIndex: 'inv_no',
       width: 150,
       ellipsis: true,
       render: (_, record) => record.inv_no || '-',
-    },
-    {
-      title: '开票日期',
-      dataIndex: 'inv_date',
-      width: 100,
-      render: (_, record) => record.inv_date ?? '-',
     },
     {
       title: '发票金额',
@@ -135,18 +165,20 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
           : record.tax_rate,
     },
     {
-      title: '购买方',
-      dataIndex: 'buyer_name',
-      width: 160,
-      ellipsis: true,
-      render: (_, record) => record.buyer_name || '-',
-    },
-    {
-      title: '销售方',
+      title: '销售方 / 购买方',
       dataIndex: 'seller_name',
-      width: 160,
-      ellipsis: true,
-      render: (_, record) => record.seller_name || '-',
+      width: 200,
+      render: (_, record) => (
+        // 第一行销售方，第二行购买方
+        <Flex vertical style={{ minWidth: 0 }}>
+          <Typography.Text ellipsis>
+            {record.seller_name || '-'}
+          </Typography.Text>
+          <Typography.Text type="secondary" ellipsis>
+            {record.buyer_name || '-'}
+          </Typography.Text>
+        </Flex>
+      ),
     },
     {
       title: '备注',
@@ -169,46 +201,40 @@ const ContractInvoicesTab: React.FC<ContractInvoicesTabProps> = ({
   }
 
   return (
-    <Card variant="borderless" styles={{ body: { padding: 16 } }}>
-      <Flex
-        justify="space-between"
-        align="center"
-        gap={12}
-        wrap
-        style={{ marginBottom: 12 }}
-      >
-        <Typography.Text type="secondary">
-          共 {total} 张，{netLabel}：
-          <Typography.Text strong>{netText}</Typography.Text>
-          {pct !== null && pct !== undefined
-            ? `（占核算基准 ${pct.toFixed(2)}%）`
-            : ''}
-        </Typography.Text>
-      </Flex>
-      <Table<InvoiceRow>
-        rowKey="id"
-        size="small"
-        loading={loading}
-        dataSource={rows}
-        columns={columns}
-        scroll={{ x: 'max-content' }}
-        pagination={{
-          current,
-          pageSize: 10,
-          total,
-          showSizeChanger: false,
-        }}
-        onChange={(pagination) => setCurrent(pagination.current ?? 1)}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无发票记录"
-            />
-          ),
-        }}
+    <Flex vertical gap={12}>
+      <ContractTabSummary
+        items={summaryItems}
+        extra={
+          <Typography.Text type="secondary">共 {total} 张</Typography.Text>
+        }
       />
-    </Card>
+      <Card variant="borderless" styles={{ body: { padding: 16 } }}>
+        <Table<InvoiceRow>
+          rowKey="id"
+          size="small"
+          loading={loading}
+          dataSource={rows}
+          columns={columns}
+          rowSelection={{
+            selectedRowKeys,
+            onChange: (keys) => setSelectedRowKeys(keys),
+            columnWidth: 40,
+          }}
+          scroll={{ x: 'max-content' }}
+          pagination={
+            rows.length > 10 ? { pageSize: 10, showSizeChanger: false } : false
+          }
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无发票记录"
+              />
+            ),
+          }}
+        />
+      </Card>
+    </Flex>
   );
 };
 

@@ -1,5 +1,6 @@
+import { PaperClipOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
-import { App, Tag, Typography } from 'antd';
+import { App, Tag, Tooltip, Typography, theme } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { request } from '@/api/request';
@@ -36,6 +37,8 @@ interface MainContractRow {
   received_amt?: string | number | null;
   invoiced_amt?: string | number | null;
   sign_date?: string | null;
+  /** 服务端统计的合同附件数（归档模块白名单） */
+  file_count?: number | string | null;
   start_date?: string | null;
   finish_date?: string | null;
   settle_date?: string | null;
@@ -129,9 +132,33 @@ const fields: CrudFieldConfig[] = [
   },
   { name: 'sign_date', label: '签约日期', type: 'date' },
   { name: 'settle_amt', label: '结算金额', type: 'decimal', min: 0 },
-  { name: 'settle_date', label: '结算日期', type: 'date' },
+  {
+    name: 'settle_date',
+    label: '结算日期',
+    type: 'date',
+    notBefore: { field: 'start_date', message: '结算日期不能早于开工日期' },
+    dependencies: ['settle_amt'],
+    rules: [
+      ({ getFieldValue }) => ({
+        validator: (_rule: unknown, value: unknown) => {
+          const hasDate = Boolean(value);
+          const hasAmt = Number(getFieldValue('settle_amt')) > 0;
+          return hasDate === hasAmt
+            ? Promise.resolve()
+            : Promise.reject(
+                new Error('结算日期与结算金额必须同时填写，且结算金额大于 0'),
+              );
+        },
+      }),
+    ],
+  },
   { name: 'start_date', label: '开工日期', type: 'date' },
-  { name: 'finish_date', label: '竣工日期', type: 'date' },
+  {
+    name: 'finish_date',
+    label: '竣工日期',
+    type: 'date',
+    notBefore: { field: 'start_date', message: '竣工日期不能早于开工日期' },
+  },
   {
     name: 'warranty_years',
     label: '保修年限（年）',
@@ -140,7 +167,15 @@ const fields: CrudFieldConfig[] = [
     min: 0,
     max: 99.9,
   },
-  { name: 'warranty_date', label: '保修截止日期', type: 'date' },
+  {
+    name: 'warranty_date',
+    label: '保修截止日期',
+    type: 'date',
+    notBefore: {
+      field: 'finish_date',
+      message: '保修截止日期不能早于竣工日期',
+    },
+  },
   {
     name: 'remarks',
     label: '备注',
@@ -168,6 +203,7 @@ const MainContractPage: React.FC = () => {
   const { modal } = App.useApp();
   const { canEditModule } = useAuth();
   const canEdit = canEditModule('main');
+  const { token } = theme.useToken();
   const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<MainContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<MainContractRow> | null>(null);
@@ -261,22 +297,43 @@ const MainContractPage: React.FC = () => {
       render: (_, record) => record.sign_date ?? '-',
     },
     {
+      title: '状态',
+      dataIndex: 'status',
+      align: 'center',
+      width: 70,
+      render: (_, record) => (
+        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
+          {enumText(CONTRACT_STATUS, record.status, record.status)}
+        </Tag>
+      ),
+    },
+    {
       title: '合同名称',
       dataIndex: 'contract_name',
       search: false,
-      render: (_, record) => (
-        <Typography.Paragraph
-          ellipsis={{ rows: 2, tooltip: record.contract_name }}
-          style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
-        >
-          <Typography.Link
-            title={record.contract_name}
-            onClick={() => setDetail(record)}
+      render: (_, record) => {
+        const fileCount = Number(record.file_count) || 0;
+        return (
+          <Typography.Paragraph
+            ellipsis={{ rows: 2, tooltip: record.contract_name }}
+            style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
           >
-            {record.contract_name}
-          </Typography.Link>
-        </Typography.Paragraph>
-      ),
+            {fileCount > 0 ? (
+              <Tooltip title={`已上传 ${fileCount} 个合同附件`}>
+                <PaperClipOutlined
+                  style={{ marginRight: 4, color: token.colorTextSecondary }}
+                />
+              </Tooltip>
+            ) : null}
+            <Typography.Link
+              title={record.contract_name}
+              onClick={() => setDetail(record)}
+            >
+              {record.contract_name}
+            </Typography.Link>
+          </Typography.Paragraph>
+        );
+      },
     },
     {
       title: '签约主体',
@@ -293,17 +350,6 @@ const MainContractPage: React.FC = () => {
       width: 230,
       search: false,
       ellipsis: true,
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      align: 'center',
-      width: 70,
-      render: (_, record) => (
-        <Tag color={enumColor(CONTRACT_STATUS, record.status)}>
-          {enumText(CONTRACT_STATUS, record.status, record.status)}
-        </Tag>
-      ),
     },
     {
       title: '开工日期',
@@ -389,7 +435,7 @@ const MainContractPage: React.FC = () => {
         }}
         apiRef={crudRef}
         canEdit={canEdit}
-        recordFiles={{ biz: 'main' }}
+        recordFiles={{ biz: 'main', dragUpload: true }}
         beforeSubmit={handleBeforeSubmit}
         onUpdated={(row) => {
           setDetail((prev) => (prev && prev.id === row.id ? row : prev));

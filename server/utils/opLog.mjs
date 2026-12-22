@@ -27,7 +27,7 @@ function isDateField(field, fieldTypes) {
 }
 
 /** 金额统一为两位小数字符串；空值返回 null */
-export function normalizeDecimalValue(value) {
+function normalizeDecimalValue(value) {
   if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
   if (!Number.isFinite(num)) return value;
@@ -35,7 +35,7 @@ export function normalizeDecimalValue(value) {
 }
 
 /** 日期统一为 YYYY-MM-DD；空值返回 null */
-export function normalizeDateValue(value) {
+function normalizeDateValue(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'string') {
     const matched = value.match(DATE_PATTERN);

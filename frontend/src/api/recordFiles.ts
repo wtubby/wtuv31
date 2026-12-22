@@ -1,5 +1,5 @@
 import { fetchFileBlob, triggerBlobDownload } from './files';
-import { request } from './request';
+import { notifyUnauthorized, request } from './request';
 
 /** 业务单据类型（与后端 record-files 的 biz 一致） */
 export type RecordBiz =
@@ -23,7 +23,6 @@ export interface RecordFileItem {
   size: number;
   file_type: string;
   version: number;
-  remarks: string | null;
   created_at: string;
   updated_at?: string;
   tag_name?: string | null;
@@ -39,7 +38,6 @@ export interface RecordFilesMeta {
 
 export interface RecordFileUpdatePayload {
   file_tag?: string | null;
-  remarks?: string | null;
   version: number;
 }
 
@@ -74,20 +72,19 @@ export async function uploadRecordFile(
   biz: RecordBiz,
   recordId: number,
   file: File,
-  remarks?: string,
 ) {
   const formData = new FormData();
   formData.append('file', file, file.name);
   formData.append('biz', biz);
   formData.append('record_id', String(recordId));
-  if (remarks?.trim()) {
-    formData.append('remarks', remarks.trim());
-  }
   const res = await fetch('/api/record-files/upload', {
     method: 'POST',
     body: formData,
     credentials: 'include',
   });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   let json: RecordFilesApiResponse<RecordFileItem[]>;
   try {
     json = (await res.json()) as RecordFilesApiResponse<RecordFileItem[]>;
@@ -100,7 +97,7 @@ export async function uploadRecordFile(
   return json;
 }
 
-/** 修改资料类型/备注 PATCH /api/record-files/:id */
+/** 修改资料类型 PATCH /api/record-files/:id */
 export async function updateRecordFile(
   id: number,
   data: RecordFileUpdatePayload,

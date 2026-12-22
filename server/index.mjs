@@ -1,11 +1,17 @@
 import 'dotenv/config';
 import express from 'express';
 import session from 'express-session';
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_OPTIONS,
+  SESSION_MAX_AGE_MS,
+} from './constants/session.mjs';
 import { pool } from './db.mjs';
 import accountRouter from './routes/account.mjs';
 import appSettingsRouter from './routes/appSettings.mjs';
 import authRouter from './routes/auth.mjs';
 import bankAccountsRouter from './routes/bankAccounts.mjs';
+import bondDetailRouter from './routes/bondDetail.mjs';
 import { registerBusinessRoutes } from './routes/business.mjs';
 import {
   paymentDetailRouter,
@@ -44,14 +50,15 @@ if (IS_PROD && !sessionSecret) {
 // 本地开发使用的内存 session；生产环境需替换为 Redis / MySQL store
 app.use(
   session({
-    name: 'wtu.sid',
+    name: SESSION_COOKIE_NAME,
     secret: sessionSecret || 'wtu-local-dev-secret',
     resave: false,
     saveUninitialized: false,
+    // 空闲超时：每次响应刷新会话与 Cookie 有效期（连续 8 小时无操作才过期）
+    rolling: true,
     cookie: {
-      httpOnly: true,
-      sameSite: 'lax',
-      maxAge: 1000 * 60 * 60 * 8,
+      ...SESSION_COOKIE_OPTIONS,
+      maxAge: SESSION_MAX_AGE_MS,
     },
   }),
 );
@@ -88,6 +95,8 @@ app.use('/api/out', outInvoiceDetailRouter);
 app.use('/api/in', inInvoiceDetailRouter);
 app.use('/api/receive', receiptDetailRouter);
 app.use('/api/pay', paymentDetailRouter);
+// 担保详情/日志与登记/退还/续保流程先行挂载，其余路径交回通用 CRUD
+app.use('/api/bond', bondDetailRouter);
 registerBusinessRoutes(app);
 
 // 未实现的接口统一返回 JSON，避免前端拿到 HTML
@@ -100,7 +109,33 @@ app.use('/api', (_req, res) => {
   });
 });
 
-app.use((error, _req, res, _next) => {
+app.use((error, _req, res, next) => {
+  if (res.headersSent) {
+    return next(error);
+  }
+  // express.json 请求体超限（entity.too.large）
+  if (error?.type === 'entity.too.large') {
+    res.status(413).send({
+      success: false,
+      data: null,
+      errorCode: '413',
+      errorMessage: '请求体过大',
+    });
+    return;
+  }
+  // express.json 非法 JSON 请求体（entity.parse.failed）
+  if (
+    error?.type === 'entity.parse.failed' ||
+    (error instanceof SyntaxError && Number(error.status) === 400)
+  ) {
+    res.status(400).send({
+      success: false,
+      data: null,
+      errorCode: '400',
+      errorMessage: '请求体不是合法的 JSON',
+    });
+    return;
+  }
   console.error('[server] unhandled error:', error);
   res.status(500).send({
     success: false,
@@ -145,7 +180,12 @@ function attachShutdown(server) {
     shuttingDown = true;
     console.log(`[server] received ${signal}, shutting down...`);
     server.close(() => {
-      pool.end(() => process.exit(0));
+      pool
+        .end()
+        .catch((error) => {
+          console.error('[server] failed to close database pool:', error);
+        })
+        .finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 5000).unref();
   };

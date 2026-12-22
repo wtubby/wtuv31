@@ -2,24 +2,21 @@ import ContractInvoicesTab from '@/components/contract-detail/ContractInvoicesTa
 
 export interface SubInvoicesInTabProps {
   subContractId: number;
-  netAmt?: string | null;
-  pct?: number | null;
+  baseAmt?: string | null;
   refreshToken?: number;
 }
 
-/** 分包进项开票 Tab：红冲负数 danger 标注 + 净额小计 */
+/** 分包进项开票 Tab：红冲负数 danger 标注 + 多选净额小计 */
 const SubInvoicesInTab: React.FC<SubInvoicesInTabProps> = ({
   subContractId,
-  netAmt,
-  pct,
+  baseAmt,
   refreshToken,
 }) => (
   <ContractInvoicesTab
     apiBase="/api/in"
     filterKey="sub_contract_id"
     contractId={subContractId}
-    netAmt={netAmt}
-    pct={pct}
+    baseAmt={baseAmt}
     refreshToken={refreshToken}
   />
 );

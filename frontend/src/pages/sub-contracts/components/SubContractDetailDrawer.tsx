@@ -1,22 +1,22 @@
 import {
   DollarOutlined,
-  EditOutlined,
   FileDoneOutlined,
   FileTextOutlined,
   HistoryOutlined,
   PaperClipOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Flex, Popconfirm, Space, Spin } from 'antd';
+import { Alert, Button, Flex, Popconfirm, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ContractBondsTab from '@/components/contract-detail/ContractBondsTab';
+import ContractCashFlowTab from '@/components/contract-detail/ContractCashFlowTab';
 import ContractDetailShell, {
   type ContractDetailCard,
   type ContractDetailTab,
 } from '@/components/contract-detail/ContractDetailShell';
+import ContractFilesActions from '@/components/contract-detail/ContractFilesActions';
 import ContractFilesTab from '@/components/contract-detail/ContractFilesTab';
 import ContractOpLogsTab from '@/components/contract-detail/ContractOpLogsTab';
-import { SUB_ARCHIVE_FILE_MODULES } from '@/components/contract-detail/constants';
 import type { SubSummary } from '@/components/contract-detail/types';
 import { useContractSummary } from '@/components/contract-detail/useContractSummary';
 import { CONTRACT_STATUS } from '@/constants/enums';
@@ -25,7 +25,6 @@ import { useAuth } from '@/stores/authStore';
 import { formatCurrencyOrDash } from '@/utils/format';
 import SubInvoicesInTab from './SubInvoicesInTab';
 import SubOverviewTab from './SubOverviewTab';
-import SubPaymentsTab from './SubPaymentsTab';
 
 export interface SubContractDetailDrawerProps {
   open: boolean;
@@ -158,15 +157,14 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
                   icon: <DollarOutlined />,
                   count: counts?.payments,
                   children: (
-                    <SubPaymentsTab
-                      subContractId={contract.id}
+                    <ContractCashFlowTab
+                      kind="pay"
+                      contractId={contract.id}
                       canEdit={canEditModule('pay')}
                       onChanged={handleChanged}
                       refreshToken={refreshToken}
-                      paidAmt={metrics.paid_amt}
                       appliedAmt={metrics.applied_amt}
                       baseAmt={metrics.base_amt}
-                      paidPct={metrics.paid_pct}
                     />
                   ),
                 },
@@ -182,8 +180,7 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
                   children: (
                     <SubInvoicesInTab
                       subContractId={contract.id}
-                      netAmt={metrics.inv_in_net_amt}
-                      pct={metrics.inv_in_pct}
+                      baseAmt={metrics.base_amt}
                       refreshToken={refreshToken}
                     />
                   ),
@@ -210,7 +207,7 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
             ? [
                 {
                   key: 'file',
-                  label: '合同资料',
+                  label: '合同附件',
                   icon: <PaperClipOutlined />,
                   count: counts?.files,
                   children: (
@@ -218,9 +215,9 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
                       mainContractId={Number(contract.main_contract_id)}
                       subContractId={contract.id}
                       hostScope="SUB"
-                      moduleKeys={SUB_ARCHIVE_FILE_MODULES}
                       defaultModule="sub_contract"
                       canEdit={canEditModule('file')}
+                      refreshToken={refreshToken}
                       onChanged={handleChanged}
                     />
                   ),
@@ -252,14 +249,9 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
         title={contract?.contract_name ?? record?.contract_name ?? '分包合同'}
         status={contract?.status}
         statusDict={CONTRACT_STATUS}
-        headerActions={
-          onEdit ? (
-            <Button type="primary" icon={<EditOutlined />} onClick={onEdit}>
-              编辑
-            </Button>
-          ) : null
-        }
+        onEdit={onEdit}
         cards={cards}
+        cardsInTab="overview"
         tabs={
           loading && !contract
             ? [
@@ -304,32 +296,37 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
               : activeKey
         }
         onActiveKeyChange={setActiveKey}
+        tabBarExtra={
+          contract && canAccessModule('file') ? (
+            <ContractFilesActions
+              mainContractId={Number(contract.main_contract_id)}
+              subContractId={contract.id}
+              fileModule="sub_contract"
+              canEdit={canEditModule('file')}
+              onChanged={handleChanged}
+            />
+          ) : undefined
+        }
         zIndex={zIndex}
         shareUrl={
           contractId
             ? `${window.location.origin}${window.location.pathname}?detailId=${contractId}`
             : undefined
         }
-        footer={
-          <Flex align="center" justify="space-between" gap={12}>
-            <div>
-              {onDelete ? (
-                <Popconfirm
-                  title="确定删除该分包合同吗？"
-                  okText="删除"
-                  cancelText="取消"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => onDelete()}
-                >
-                  <Button danger>删除</Button>
-                </Popconfirm>
-              ) : null}
-            </div>
-            <Space>
-              <Button onClick={handleClose}>关闭</Button>
-            </Space>
-          </Flex>
+        footerLeading={
+          onDelete ? (
+            <Popconfirm
+              title="确定删除该分包合同吗？"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => onDelete()}
+            >
+              <Button danger>删除</Button>
+            </Popconfirm>
+          ) : null
         }
+        footerTrailing={<Button onClick={handleClose}>关闭</Button>}
       />
 
       {/* 嵌套总包详情抽屉：保留分包上下文，higher zIndex 避免被父遮罩覆盖 */}

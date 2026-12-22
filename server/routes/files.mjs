@@ -7,8 +7,10 @@ import multer from 'multer';
 import { pool, query, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
+import { bizError, fail, parseId } from '../utils/http.mjs';
 import { escapeLikeKeyword } from '../utils/normalize.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import { resolvePhysicalPath } from '../utils/paths.mjs';
 import {
   getModulePermissions,
   isOrgInScope,
@@ -34,45 +36,10 @@ const CONTENT_TYPES = {
 
 const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
-/** 业务错误统一格式（JSON 接口默认 HTTP 200 + success:false） */
-export function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
-  res.status(httpStatus).send({
-    success: false,
-    data: null,
-    errorCode,
-    errorMessage,
-  });
-}
-
-export function bizError(errorMessage, errorCode = '400', httpStatus = 200) {
-  const error = new Error(errorMessage);
-  error.isBiz = true;
-  error.errorCode = errorCode;
-  error.httpStatus = httpStatus;
-  return error;
-}
-
-export function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
 function parseOptionalId(value) {
   if (value === undefined || value === null || value === '') return null;
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : Number.NaN;
-}
-
-function normalizeText(raw, { maxLength, label, required = false } = {}) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
-    if (required) throw bizError(`请填写${label}`);
-    return null;
-  }
-  const str = String(raw).trim();
-  if (maxLength && str.length > maxLength) {
-    throw bizError(`${label}不能超过 ${maxLength} 个字符`);
-  }
-  return str;
 }
 
 /** 数据库/浏览器上传文件名可能是 latin1 乱码，尽力还原为 UTF-8 中文 */
@@ -106,15 +73,6 @@ export function contentDisposition(type, filename) {
     .replace(/["\\]/g, '_');
   const encoded = encodeURIComponent(String(filename || 'download'));
   return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
-
-/** 解析物理文件绝对路径，禁止越出上传根目录 */
-export function resolvePhysicalPath(uploadRoot, relativePath) {
-  if (!relativePath) return null;
-  const root = path.resolve(uploadRoot);
-  const abs = path.resolve(root, String(relativePath));
-  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-  return abs;
 }
 
 export async function unlinkQuiet(filePath) {
@@ -165,7 +123,6 @@ function fileSnapshot(row) {
     size: Number(row.size),
     file_type: row.file_type,
     file_path: row.file_path,
-    remarks: row.remarks ?? null,
     creator_id: row.creator_id,
   };
 }
@@ -260,7 +217,7 @@ function collectUploadedFiles(req) {
 
 export const FILE_SELECT = `SELECT f.id, f.org_id, f.file_module, f.file_tag, f.record_id,
   f.main_contract_id, f.sub_contract_id, f.orig_filename, f.size, f.file_type,
-  f.file_path, f.version, f.remarks, f.creator_id, f.created_at, f.updated_at,
+  f.file_path, f.version, f.creator_id, f.created_at, f.updated_at,
   ft.tag_name, ft.sort_no AS tag_sort_no, u.full_name AS creator_name,
   fm.description AS file_module_label,
   mc.contract_name AS main_contract_name, sc.contract_name AS sub_contract_name
@@ -470,11 +427,6 @@ router.post('/upload', async (req, res) => {
       typeof body.file_module === 'string' ? body.file_module.trim() : '';
     if (!fileModule) throw bizError('请选择文件模块');
 
-    const remarks = normalizeText(body.remarks, {
-      maxLength: 500,
-      label: '备注',
-    });
-
     const main = await queryOne(
       'SELECT id, org_id, contract_name FROM main_contracts WHERE id = ? LIMIT 1',
       [mainContractId],
@@ -577,8 +529,8 @@ router.post('/upload', async (req, res) => {
         const [result] = await conn.query(
           `INSERT INTO files
              (org_id, file_module, file_tag, record_id, main_contract_id, sub_contract_id,
-              orig_filename, size, file_type, file_path, version, remarks, creator_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NOW(), NOW())`,
+              orig_filename, size, file_type, file_path, version, creator_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NOW(), NOW())`,
           [
             main.org_id,
             fileModule,
@@ -590,7 +542,6 @@ router.post('/upload', async (req, res) => {
             item.size,
             item.ext,
             item.relPath,
-            remarks,
             req.currentUser.id,
           ],
         );
@@ -908,7 +859,7 @@ router.get('/:id/preview', async (req, res) => {
   }
 });
 
-/** 修改资料类型/备注 PATCH /api/files/:id（version 乐观锁 + op_logs 同事务） */
+/** 修改资料类型 PATCH /api/files/:id（version 乐观锁 + op_logs 同事务） */
 router.patch('/:id', async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) {
@@ -983,27 +934,6 @@ router.patch('/:id', async (req, res) => {
         updates.push('file_tag = ?');
         params.push(nextTag);
         changes.file_tag = { from: existing.file_tag ?? null, to: nextTag };
-      }
-    }
-
-    if (hasOwn(body, 'remarks')) {
-      let nextRemarks = null;
-      if (
-        body.remarks !== null &&
-        body.remarks !== undefined &&
-        String(body.remarks).trim() !== ''
-      ) {
-        nextRemarks = String(body.remarks).trim();
-        if (nextRemarks.length > 500) {
-          await conn.rollback();
-          fail(res, '备注不能超过 500 个字符');
-          return;
-        }
-      }
-      if ((existing.remarks ?? null) !== nextRemarks) {
-        updates.push('remarks = ?');
-        params.push(nextRemarks);
-        changes.remarks = { from: existing.remarks ?? null, to: nextRemarks };
       }
     }
 

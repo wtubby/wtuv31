@@ -5,16 +5,11 @@ export interface EnumEntry {
 
 export type EnumDict = Record<string, EnumEntry>;
 
-export const toOptions = (dict: EnumDict) =>
+const toOptions = (dict: EnumDict) =>
   Object.entries(dict).map(([value, item]) => ({
     value,
     label: item.label,
   }));
-
-export const toValueEnum = (dict: EnumDict) =>
-  Object.fromEntries(
-    Object.entries(dict).map(([value, item]) => [value, { text: item.label }]),
-  ) as Record<string, { text: string }>;
 
 export function enumText(
   dict: EnumDict,
@@ -47,7 +42,6 @@ export const CONTRACT_STATUS: EnumDict = {
   finalized: { label: '已完结', color: 'cyan' },
 };
 export const CONTRACT_STATUS_OPTIONS = toOptions(CONTRACT_STATUS);
-export const CONTRACT_STATUS_VALUE_ENUM = toValueEnum(CONTRACT_STATUS);
 
 /** 分包类型 */
 export const SUB_CONTRACT_TYPE: EnumDict = {
@@ -57,7 +51,6 @@ export const SUB_CONTRACT_TYPE: EnumDict = {
   material: { label: '材料采购', color: 'gold' },
 };
 export const SUB_CONTRACT_TYPE_OPTIONS = toOptions(SUB_CONTRACT_TYPE);
-export const SUB_CONTRACT_TYPE_VALUE_ENUM = toValueEnum(SUB_CONTRACT_TYPE);
 
 /** 收款状态 */
 export const RECEIPT_STATUS: EnumDict = {
@@ -65,7 +58,6 @@ export const RECEIPT_STATUS: EnumDict = {
   received: { label: '已到账', color: 'success' },
 };
 export const RECEIPT_STATUS_OPTIONS = toOptions(RECEIPT_STATUS);
-export const RECEIPT_STATUS_VALUE_ENUM = toValueEnum(RECEIPT_STATUS);
 
 /** 付款状态 */
 export const PAYMENT_STATUS: EnumDict = {
@@ -73,7 +65,6 @@ export const PAYMENT_STATUS: EnumDict = {
   paid: { label: '已付款', color: 'success' },
 };
 export const PAYMENT_STATUS_OPTIONS = toOptions(PAYMENT_STATUS);
-export const PAYMENT_STATUS_VALUE_ENUM = toValueEnum(PAYMENT_STATUS);
 
 /** 担保类型 */
 export const BOND_TYPE: EnumDict = {
@@ -82,18 +73,16 @@ export const BOND_TYPE: EnumDict = {
   other: { label: '其他担保', color: 'default' },
 };
 export const BOND_TYPE_OPTIONS = toOptions(BOND_TYPE);
-export const BOND_TYPE_VALUE_ENUM = toValueEnum(BOND_TYPE);
 
 /** 担保状态 */
 export const BOND_STATUS: EnumDict = {
   pending: { label: '待登记', color: 'default' },
   in_force: { label: '担保中', color: 'processing' },
   refunded: { label: '已退还', color: 'success' },
-  expired: { label: '已过期', color: 'warning' },
-  replaced: { label: '已替换', color: 'default' },
+  expired: { label: '已失效', color: 'warning' },
+  replaced: { label: '已续保', color: 'default' },
 };
 export const BOND_STATUS_OPTIONS = toOptions(BOND_STATUS);
-export const BOND_STATUS_VALUE_ENUM = toValueEnum(BOND_STATUS);
 
 /** 担保约定形式 */
 export const BOND_PLAN_FORM: EnumDict = {
@@ -102,7 +91,6 @@ export const BOND_PLAN_FORM: EnumDict = {
   any: { label: '不限', color: 'default' },
 };
 export const BOND_PLAN_FORM_OPTIONS = toOptions(BOND_PLAN_FORM);
-export const BOND_PLAN_FORM_VALUE_ENUM = toValueEnum(BOND_PLAN_FORM);
 
 /** 担保实际缴纳形式 */
 export const BOND_ACTUAL_FORM: EnumDict = {
@@ -110,7 +98,6 @@ export const BOND_ACTUAL_FORM: EnumDict = {
   letter: { label: '保函', color: 'default' },
 };
 export const BOND_ACTUAL_FORM_OPTIONS = toOptions(BOND_ACTUAL_FORM);
-export const BOND_ACTUAL_FORM_VALUE_ENUM = toValueEnum(BOND_ACTUAL_FORM);
 
 /** 启用状态（0/1，组织与单位共用） */
 export const ACTIVE_STATUS: EnumDict = {
@@ -118,7 +105,6 @@ export const ACTIVE_STATUS: EnumDict = {
   '0': { label: '停用', color: 'default' },
 };
 export const ACTIVE_STATUS_OPTIONS = toOptions(ACTIVE_STATUS);
-export const ACTIVE_STATUS_VALUE_ENUM = toValueEnum(ACTIVE_STATUS);
 
 /** 系统设置值类型 */
 export const SETTING_VALUE_TYPE: EnumDict = {
@@ -127,15 +113,12 @@ export const SETTING_VALUE_TYPE: EnumDict = {
   number: { label: '数字', color: 'default' },
   json: { label: 'JSON', color: 'default' },
 };
-export const SETTING_VALUE_TYPE_OPTIONS = toOptions(SETTING_VALUE_TYPE);
-export const SETTING_VALUE_TYPE_VALUE_ENUM = toValueEnum(SETTING_VALUE_TYPE);
 
 /** 布尔标记（0/1） */
 export const FLAG_YES_NO: EnumDict = {
   '1': { label: '是', color: 'success' },
   '0': { label: '否', color: 'default' },
 };
-export const FLAG_YES_NO_VALUE_ENUM = toValueEnum(FLAG_YES_NO);
 
 /** 用户角色 */
 export const USER_ROLE: EnumDict = {
@@ -152,15 +135,12 @@ export const USER_STATUS: EnumDict = {
   disabled: { label: '禁用', color: 'default' },
 };
 export const USER_STATUS_OPTIONS = toOptions(USER_STATUS);
-export const USER_STATUS_VALUE_ENUM = toValueEnum(USER_STATUS);
 
 /** 数据范围 */
 export const DATA_SCOPE: EnumDict = {
   self_org: { label: '本组织', color: 'default' },
   all_orgs: { label: '全部组织', color: 'default' },
 };
-export const DATA_SCOPE_OPTIONS = toOptions(DATA_SCOPE);
-export const DATA_SCOPE_VALUE_ENUM = toValueEnum(DATA_SCOPE);
 
 /** 银行账户状态 */
 export const BANK_ACCOUNT_STATUS: EnumDict = {
@@ -171,7 +151,7 @@ export const BANK_ACCOUNT_STATUS: EnumDict = {
 export const BANK_ACCOUNT_STATUS_OPTIONS = toOptions(BANK_ACCOUNT_STATUS);
 
 /** 发票税率标签颜色 */
-export const TAX_RATE_COLOR: Record<string, string> = {
+const TAX_RATE_COLOR: Record<string, string> = {
   '0': 'default',
   '1': 'cyan',
   '3': 'blue',
@@ -205,7 +185,6 @@ export const LOG_MODULE: EnumDict = {
   bank_account: { label: '银行账户', color: 'default' },
 };
 export const LOG_MODULE_OPTIONS = toOptions(LOG_MODULE);
-export const LOG_MODULE_VALUE_ENUM = toValueEnum(LOG_MODULE);
 
 /** 操作日志动作 */
 export const LOG_ACTION: EnumDict = {
@@ -220,4 +199,3 @@ export const LOG_ACTION: EnumDict = {
   batch_delete: { label: '批量删除', color: 'default' },
 };
 export const LOG_ACTION_OPTIONS = toOptions(LOG_ACTION);
-export const LOG_ACTION_VALUE_ENUM = toValueEnum(LOG_ACTION);

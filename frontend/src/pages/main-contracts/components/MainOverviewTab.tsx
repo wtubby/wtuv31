@@ -176,26 +176,6 @@ const MainOverviewTab: React.FC<MainOverviewTabProps> = ({
       ),
     },
     {
-      key: 'received',
-      label: '已到账',
-      children: formatCurrencyOrDash(metrics.received_amt),
-    },
-    {
-      key: 'applied',
-      label: '在途请款',
-      children: formatCurrencyOrDash(metrics.applied_amt),
-    },
-    {
-      key: 'invoiced',
-      label: '已开票（净额）',
-      children: formatCurrencyOrDash(metrics.inv_out_net_amt),
-    },
-    {
-      key: 'invoice_diff',
-      label: '开票差额',
-      children: formatCurrencyOrDash(metrics.inv_out_diff_amt),
-    },
-    {
       key: 'sub_amt',
       label: '分包总额',
       children: formatCurrencyOrDash(metrics.sub_contract_amt),

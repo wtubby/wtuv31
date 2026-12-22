@@ -1,16 +1,15 @@
 import { SafetyCertificateOutlined } from '@ant-design/icons';
 import type { TableProps } from 'antd';
-import { Card, Empty, Space, Table, Tag, Typography } from 'antd';
-import dayjs from 'dayjs';
+import { Card, Empty, Table, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { request } from '@/api/request';
 import {
   BOND_ACTUAL_FORM,
-  BOND_STATUS,
   BOND_TYPE,
   enumColor,
   enumText,
 } from '@/constants/enums';
+import { resolveEffectiveStatus } from '@/utils/bond';
 
 export interface ContractBondsTabProps {
   /** 总包模式：含总包直接担保 + 名下分包担保 */
@@ -28,8 +27,10 @@ interface BondRow {
   actual_amt?: string | number | null;
   actual_form?: string | null;
   issuer?: string | null;
+  bond_no?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  contract_finish_date?: string | null;
   remarks?: string | null;
   main_contract_name?: string | null;
   sub_contract_name?: string | null;
@@ -43,8 +44,6 @@ const ContractBondsTab: React.FC<ContractBondsTabProps> = ({
 }) => {
   const [rows, setRows] = useState<BondRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const today = dayjs().format('YYYY-MM-DD');
-  const nearDueLimit = dayjs().add(45, 'day').format('YYYY-MM-DD');
   const isMainScope = !subContractId;
 
   const load = useCallback(async () => {
@@ -79,19 +78,12 @@ const ContractBondsTab: React.FC<ContractBondsTabProps> = ({
     void load();
   }, [load, refreshToken]);
 
-  const endDateRender = (_: unknown, record: BondRow) => {
-    if (!record.end_date) return '-';
-    const end = String(record.end_date).slice(0, 10);
-    let tag = null;
-    if (record.status === 'in_force') {
-      if (end < today) tag = <Tag color="red">已逾期</Tag>;
-      else if (end <= nearDueLimit) tag = <Tag color="orange">临期</Tag>;
-    }
+  const statusRender = (_: unknown, record: BondRow) => {
+    const effective = resolveEffectiveStatus(record);
     return (
-      <Space size={4}>
-        <span>{end}</span>
-        {tag}
-      </Space>
+      <Tag color={effective.color} style={{ margin: 0 }}>
+        {effective.label}
+      </Tag>
     );
   };
 
@@ -110,11 +102,7 @@ const ContractBondsTab: React.FC<ContractBondsTabProps> = ({
       title: '状态',
       dataIndex: 'status',
       width: 88,
-      render: (_, record) => (
-        <Tag color={enumColor(BOND_STATUS, record.status)}>
-          {enumText(BOND_STATUS, record.status, record.status ?? '-')}
-        </Tag>
-      ),
+      render: statusRender,
     },
     {
       title: '约定金额',
@@ -147,16 +135,23 @@ const ContractBondsTab: React.FC<ContractBondsTabProps> = ({
       render: (_, record) => record.issuer || '-',
     },
     {
+      title: '保函编号',
+      dataIndex: 'bond_no',
+      width: 130,
+      ellipsis: true,
+      render: (_, record) => record.bond_no || '-',
+    },
+    {
       title: '生效日期',
       dataIndex: 'start_date',
-      width: 96,
+      width: 100,
       render: (_, record) => record.start_date ?? '-',
     },
     {
       title: '到期日期',
       dataIndex: 'end_date',
-      width: 150,
-      render: endDateRender,
+      width: 100,
+      render: (_, record) => record.end_date ?? '-',
     },
     ...(isMainScope
       ? [

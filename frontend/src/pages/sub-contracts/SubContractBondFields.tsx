@@ -446,9 +446,9 @@ export function describeBondSyncResult(
 
 /**
  * 编辑分包合同成功后，按表单中的担保约定同步下游担保（每类型一条）：
- * - 勾选且已存在 → 金额/形式变化时更新，否则跳过
+ * - 勾选且已存在 → pending 记录金额/形式变化时更新；非 pending 记录只读保留并计入 protected
  * - 勾选且不存在 → 新建
- * - 取消勾选且已存在 → 删除该类型最新一条
+ * - 取消勾选且已存在 → 仅删除 pending 记录，非 pending 保留
  */
 export async function syncSubContractBonds(
   subContractId: number,
@@ -490,6 +490,11 @@ export async function syncSubContractBonds(
           const amtChanged = Number(existing.plan_amt) !== planAmt;
           const formChanged = (existing.plan_form ?? 'any') !== planForm;
           if (amtChanged || formChanged) {
+            // 非待登记担保不允许被分包表单悄悄修改约定金额/形式（与取消勾选删除保护口径一致）
+            if (existing.status !== 'pending') {
+              protectedCount += 1;
+              continue;
+            }
             await updateBond(
               existing.id,
               { plan_amt: planAmt, plan_form: planForm },

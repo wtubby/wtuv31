@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool, query } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
+import { fail, parseId } from '../utils/http.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
 import {
   forbidden,
@@ -33,16 +34,6 @@ async function ensureOwnerAccess(req, res, owner, action) {
 
 const ACCOUNT_STATUS = ['active', 'frozen', 'closed'];
 const hasOwn = (obj, key) => Object.hasOwn(obj, key);
-
-/** 业务错误统一以 HTTP 200 + success:false 返回 */
-function fail(res, errorMessage, errorCode = '400') {
-  res.send({ success: false, data: null, errorCode, errorMessage });
-}
-
-function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
 
 const ACCOUNT_SELECT = `SELECT id, org_id, company_id, acct_name, acct_no, acct_bank,
   is_default, status, remarks, version, creator_id, created_at, updated_at

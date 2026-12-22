@@ -7,7 +7,7 @@ const IMAGE_EXT_SET = new Set(['jpg', 'jpeg', 'png', 'bmp']);
 export const OCR_EXT_SET = new Set(['jpg', 'jpeg', 'png', 'bmp', 'pdf', 'ofd']);
 
 /** OCR 业务错误（统一信封由路由层输出） */
-export function ocrError(message, errorCode = 'OCR_FAILED', httpStatus = 200) {
+function ocrError(message, errorCode = 'OCR_FAILED', httpStatus = 200) {
   const error = new Error(message);
   error.isBiz = true;
   error.errorCode = errorCode;
@@ -188,7 +188,7 @@ function parseTaxRate(words) {
 }
 
 /** 将百度 words_result 标准化为表单字段（仅返回有值的字段由前端覆盖） */
-export function normalizeVatInvoice(words = {}) {
+function normalizeVatInvoice(words = {}) {
   const invNo = cleanText(words.InvoiceNum) || cleanText(words.InvoiceNumDigit);
   const invDate = parseInvoiceDate(words.InvoiceDate);
   let invAmt = parseAmount(words.AmountInFiguers);

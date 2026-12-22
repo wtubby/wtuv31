@@ -1,6 +1,5 @@
 import {
   DollarOutlined,
-  EditOutlined,
   FileDoneOutlined,
   FileTextOutlined,
   HistoryOutlined,
@@ -8,16 +7,17 @@ import {
   SafetyCertificateOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Flex, Popconfirm, Space, Spin } from 'antd';
+import { Alert, Button, Flex, Popconfirm, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ContractBondsTab from '@/components/contract-detail/ContractBondsTab';
+import ContractCashFlowTab from '@/components/contract-detail/ContractCashFlowTab';
 import ContractDetailShell, {
   type ContractDetailCard,
   type ContractDetailTab,
 } from '@/components/contract-detail/ContractDetailShell';
+import ContractFilesActions from '@/components/contract-detail/ContractFilesActions';
 import ContractFilesTab from '@/components/contract-detail/ContractFilesTab';
 import ContractOpLogsTab from '@/components/contract-detail/ContractOpLogsTab';
-import { MAIN_ARCHIVE_FILE_MODULES } from '@/components/contract-detail/constants';
 import type { MainSummary } from '@/components/contract-detail/types';
 import { useContractSummary } from '@/components/contract-detail/useContractSummary';
 import { CONTRACT_STATUS } from '@/constants/enums';
@@ -25,7 +25,6 @@ import { useAuth } from '@/stores/authStore';
 import { formatCurrencyOrDash } from '@/utils/format';
 import MainInvoicesOutTab from './MainInvoicesOutTab';
 import MainOverviewTab from './MainOverviewTab';
-import MainReceiptsTab from './MainReceiptsTab';
 import MainSubContractsTab from './MainSubContractsTab';
 
 export interface MainContractDetailDrawerProps {
@@ -139,15 +138,14 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
                   icon: <DollarOutlined />,
                   count: counts?.receipts,
                   children: (
-                    <MainReceiptsTab
-                      mainContractId={contract.id}
+                    <ContractCashFlowTab
+                      kind="receive"
+                      contractId={contract.id}
                       canEdit={canEditModule('receive')}
                       onChanged={handleChanged}
                       refreshToken={refreshToken}
-                      receivedAmt={metrics.received_amt}
                       appliedAmt={metrics.applied_amt}
                       baseAmt={metrics.base_amt}
-                      receivedPct={metrics.received_pct}
                     />
                   ),
                 },
@@ -163,8 +161,7 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
                   children: (
                     <MainInvoicesOutTab
                       mainContractId={contract.id}
-                      netAmt={metrics.inv_out_net_amt}
-                      pct={metrics.inv_out_pct}
+                      baseAmt={metrics.base_amt}
                       refreshToken={refreshToken}
                     />
                   ),
@@ -181,7 +178,6 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
                   children: (
                     <MainSubContractsTab
                       mainContractId={contract.id}
-                      canAccessPay={canAccessModule('pay')}
                       refreshToken={refreshToken}
                     />
                   ),
@@ -208,16 +204,16 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
             ? [
                 {
                   key: 'file',
-                  label: '合同资料',
+                  label: '合同附件',
                   icon: <PaperClipOutlined />,
                   count: counts?.files,
                   children: (
                     <ContractFilesTab
                       mainContractId={contract.id}
                       hostScope="MAIN"
-                      moduleKeys={MAIN_ARCHIVE_FILE_MODULES}
                       defaultModule="main_contract"
                       canEdit={canEditModule('file')}
+                      refreshToken={refreshToken}
                       onChanged={handleChanged}
                     />
                   ),
@@ -248,14 +244,9 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
       title={contract?.contract_name ?? record?.contract_name ?? '总包合同'}
       status={contract?.status}
       statusDict={CONTRACT_STATUS}
-      headerActions={
-        onEdit ? (
-          <Button type="primary" icon={<EditOutlined />} onClick={onEdit}>
-            编辑
-          </Button>
-        ) : null
-      }
+      onEdit={onEdit}
       cards={cards}
+      cardsInTab="overview"
       tabs={
         loading && !contract
           ? [
@@ -296,32 +287,36 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
             : activeKey
       }
       onActiveKeyChange={setActiveKey}
+      tabBarExtra={
+        contract && canAccessModule('file') ? (
+          <ContractFilesActions
+            mainContractId={contract.id}
+            fileModule="main_contract"
+            canEdit={canEditModule('file')}
+            onChanged={handleChanged}
+          />
+        ) : undefined
+      }
       zIndex={zIndex}
       shareUrl={
         contractId
           ? `${window.location.origin}${window.location.pathname}?detailId=${contractId}`
           : undefined
       }
-      footer={
-        <Flex align="center" justify="space-between" gap={12}>
-          <div>
-            {onDelete ? (
-              <Popconfirm
-                title="确定删除该总包合同吗？"
-                okText="删除"
-                cancelText="取消"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => onDelete()}
-              >
-                <Button danger>删除</Button>
-              </Popconfirm>
-            ) : null}
-          </div>
-          <Space>
-            <Button onClick={handleClose}>关闭</Button>
-          </Space>
-        </Flex>
+      footerLeading={
+        onDelete ? (
+          <Popconfirm
+            title="确定删除该总包合同吗？"
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onDelete()}
+          >
+            <Button danger>删除</Button>
+          </Popconfirm>
+        ) : null
       }
+      footerTrailing={<Button onClick={handleClose}>关闭</Button>}
     />
   );
 };

@@ -139,6 +139,8 @@ interface CashVariantConfig extends ContractCardConfig {
   statusDict: EnumDict;
   statusLabel: string;
   applyDateLabel: string;
+  /** 记录列表是否展示申请/请款日期列 */
+  showHistoryApplyDate: boolean;
   bizDateLabel: string;
   contractFieldLabel: string;
   leftPartyOf: (
@@ -176,6 +178,7 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     totalKey: 'total_received',
     totalLabel: '累计收款',
     applyDateLabel: '请款日期',
+    showHistoryApplyDate: false,
     bizDateLabel: '到账日期',
     contractFieldLabel: '关联总包合同',
     leftPartyLabel: '发包单位',
@@ -214,6 +217,7 @@ const VARIANT_CONFIG: Record<CashVariant, CashVariantConfig> = {
     totalKey: 'total_paid',
     totalLabel: '累计付款',
     applyDateLabel: '申请日期',
+    showHistoryApplyDate: true,
     bizDateLabel: '付款日期',
     contractFieldLabel: '关联分包合同',
     leftPartyLabel: '签约主体',
@@ -623,17 +627,21 @@ const CashRecordDetailDrawer: FC<CashRecordDetailDrawerProps> = ({
     : [];
 
   const historyColumns: TableProps<CashRecordDetail>['columns'] = [
-    {
-      title: config.applyDateLabel,
-      dataIndex: 'apply_date',
-      width: 150,
-      render: (value, row) => (
-        <Space size="small">
-          <span>{value || '-'}</span>
-          {row.id === displayData?.id ? <Tag>当前</Tag> : null}
-        </Space>
-      ),
-    },
+    ...(config.showHistoryApplyDate
+      ? [
+          {
+            title: config.applyDateLabel,
+            dataIndex: 'apply_date',
+            width: 150,
+            render: (value: unknown, row: CashRecordDetail) => (
+              <Space size="small">
+                <span>{(value as string | null) || '-'}</span>
+                {row.id === displayData?.id ? <Tag>当前</Tag> : null}
+              </Space>
+            ),
+          } as NonNullable<TableProps<CashRecordDetail>['columns']>[number],
+        ]
+      : []),
     {
       title: config.bizDateLabel,
       dataIndex: config.bizDateKey,

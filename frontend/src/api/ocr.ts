@@ -1,4 +1,4 @@
-import { request } from './request';
+import { notifyUnauthorized, request } from './request';
 
 export interface OcrInvoiceResult {
   inv_no: string | null;
@@ -38,6 +38,9 @@ export async function recognizeInvoiceOcr(
     body: formData,
     credentials: 'include',
   });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
   let json: OcrApiResponse<OcrInvoiceResult>;
   try {
     json = (await res.json()) as OcrApiResponse<OcrInvoiceResult>;

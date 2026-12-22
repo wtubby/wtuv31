@@ -1,10 +1,10 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { RECORD_BIZ_CONFIG, resolveAttachmentHost } from './attachmentHost.mjs';
 import { loadUploadSettings } from './fileSettings.mjs';
+import { fail, parseId } from './http.mjs';
 import { escapeLikeKeyword } from './normalize.mjs';
 import {
   buildChanges,
@@ -12,30 +12,16 @@ import {
   OP_LOG_IGNORE_FIELDS,
   writeOpLog,
 } from './opLog.mjs';
+import { resolvePhysicalPath } from './paths.mjs';
 import {
   forbidden,
   isOrgInScope,
   requireModulePermission,
   visibleOrgId,
 } from './permissions.mjs';
+import { isValidDate } from './validation.mjs';
 
 const hasOwn = (obj, key) => Object.hasOwn(obj, key);
-
-/** 业务错误统一以 HTTP 200 + success:false 返回，前端 errorThrower 弹 errorMessage */
-function fail(res, errorMessage, errorCode = '400') {
-  res.send({ success: false, data: null, errorCode, errorMessage });
-}
-
-function isValidDate(str) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
-  const [y, m, d] = str.split('-').map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return (
-    date.getUTCFullYear() === y &&
-    date.getUTCMonth() === m - 1 &&
-    date.getUTCDate() === d
-  );
-}
 
 /** 按字段类型校验并规范化提交值，返回 { value } 或 { error } */
 function normalizeFieldValue(field, raw) {
@@ -217,21 +203,13 @@ function mapCheckConstraintError(error) {
   return '数据不满足业务约束条件';
 }
 
-function resolveUploadAbsPath(uploadRoot, relativePath) {
-  if (!relativePath) return null;
-  const root = path.resolve(uploadRoot);
-  const abs = path.resolve(root, String(relativePath));
-  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-  return abs;
-}
-
 /** 删除业务记录前，事务内清理其附件记录（files）并返回待清理的物理路径 */
 async function cleanupRecordAttachments(conn, moduleKey, recordId, operator) {
   const bizConfig = RECORD_BIZ_CONFIG[moduleKey];
   if (!bizConfig) return [];
   const [rows] = await conn.query(
     `SELECT id, org_id, file_module, file_tag, record_id, main_contract_id, sub_contract_id,
-            orig_filename, size, file_type, file_path, version, remarks, creator_id
+            orig_filename, size, file_type, file_path, version, creator_id
      FROM files WHERE file_module = ? AND record_id = ? FOR UPDATE`,
     [bizConfig.fileModule, recordId],
   );
@@ -261,7 +239,7 @@ async function removePhysicalFiles(paths) {
   try {
     const settings = await loadUploadSettings();
     for (const relPath of paths) {
-      const absPath = resolveUploadAbsPath(settings.uploadRoot, relPath);
+      const absPath = resolvePhysicalPath(settings.uploadRoot, relPath);
       if (!absPath) continue;
       fs.promises.unlink(absPath).catch((error) => {
         if (error?.code !== 'ENOENT') {
@@ -377,9 +355,10 @@ async function runBeforeWrite(config, ctx) {
   return (await config.beforeWrite(ctx)) ?? null;
 }
 
-function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
+/** 模块自定义删除前校验（opt-in）：返回 { error, errorCode } 表示拒绝删除 */
+async function runBeforeDelete(config, ctx) {
+  if (typeof config.beforeDelete !== 'function') return null;
+  return (await config.beforeDelete(ctx)) ?? null;
 }
 
 /**
@@ -709,9 +688,11 @@ export function createCrudRouter(config) {
         if (field.derived && !field.derived.overridable) continue;
         if (!hasOwn(body, field.name)) continue;
         if (field.immutable) {
+          // 与服务端原值做类型感知比较：金额/整数按数值比较，空值与 null 等价
+          const normalized = normalizeFieldValue(field, body[field.name]);
           if (
-            String(body[field.name] ?? '') !==
-            String(existing[field.name] ?? '')
+            normalized.error ||
+            isChanged(field, existing[field.name], normalized.value)
           ) {
             await conn.rollback();
             fail(res, `${field.label}不允许修改`);
@@ -968,6 +949,18 @@ export function createCrudRouter(config) {
       if (orgField && !isOrgInScope(req.currentUser, existing[orgField])) {
         await conn.rollback();
         forbidden(res, '无权操作该组织的数据');
+        return;
+      }
+
+      // 模块自定义删除前校验
+      const deleteHookError = await runBeforeDelete(config, {
+        existing,
+        conn,
+        req,
+      });
+      if (deleteHookError) {
+        await conn.rollback();
+        fail(res, deleteHookError.error, deleteHookError.errorCode);
         return;
       }
 

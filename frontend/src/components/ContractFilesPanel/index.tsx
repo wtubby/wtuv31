@@ -1,33 +1,34 @@
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
-import type { TableProps, UploadProps } from 'antd';
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+} from '@ant-design/icons';
+import type { TableProps } from 'antd';
 import {
   App,
   Button,
   Empty,
   Flex,
-  Image,
-  Input,
   Modal,
   Popconfirm,
   Select,
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
-  Upload,
 } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileItem, FilesMeta, HostScope } from '@/api/files';
 import {
   deleteFile,
-  downloadArchive,
   downloadFile,
   fetchPreviewBlob,
   queryFiles,
   queryFilesMeta,
   updateFile,
-  uploadFileRequest,
 } from '@/api/files';
+import FilePreviewModal from '@/components/FilePreviewModal';
 
 export interface ContractFilesPanelProps {
   mainContractId: number;
@@ -36,6 +37,8 @@ export interface ContractFilesPanelProps {
   recordId?: number | null;
   hostScope: HostScope;
   canEdit: boolean;
+  /** 变化时重新拉取文件列表（供外层上传动作触发刷新） */
+  refreshToken?: number;
   /** 上传、编辑或删除成功后回调（供外层刷新合同摘要计数） */
   onChanged?: () => void;
 }
@@ -66,6 +69,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   recordId,
   hostScope,
   canEdit,
+  refreshToken,
   onChanged,
 }) => {
   const { message } = App.useApp();
@@ -73,18 +77,9 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   const [files, setFiles] = useState<FileItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
 
-  const [filterTag, setFilterTag] = useState<string | undefined>(undefined);
-  const [uploadTag, setUploadTag] = useState<string | undefined>(undefined);
-  const [uploadRemarks, setUploadRemarks] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const uploadCountRef = useRef(0);
-
-  const [archiving, setArchiving] = useState(false);
-
   const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<FileItem | null>(null);
   const [editTag, setEditTag] = useState<string | undefined>(undefined);
-  const [editRemarks, setEditRemarks] = useState('');
   const [editSaving, setEditSaving] = useState(false);
 
   const [preview, setPreview] = useState<{
@@ -123,11 +118,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
     };
   }, []);
 
-  // 筛选条件或归属合同变化时重置资料类型筛选
-  useEffect(() => {
-    setFilterTag(undefined);
-  }, [mainContractId, subContractId, fileModule, recordId]);
-
   const loadList = useCallback(async () => {
     if (!mainContractId) {
       setFiles([]);
@@ -144,7 +134,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
         file_module: fileModule || undefined,
         record_id:
           recordId === undefined || recordId === null ? undefined : recordId,
-        file_tag: filterTag || undefined,
       });
       setFiles(res.data ?? []);
     } catch {
@@ -152,11 +141,11 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
     } finally {
       setLoadingList(false);
     }
-  }, [mainContractId, subContractId, fileModule, recordId, filterTag]);
+  }, [mainContractId, subContractId, fileModule, recordId]);
 
   useEffect(() => {
     loadList();
-  }, [loadList]);
+  }, [loadList, refreshToken]);
 
   const scopedTags = useMemo(() => {
     const tags = meta?.tags ?? [];
@@ -175,62 +164,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   );
 
   const editable = canEdit && Boolean(meta?.permissions?.can_edit);
-
-  const acceptExtensions = useMemo(
-    () => (meta?.upload?.allowed_ext ?? []).map((ext) => `.${ext}`).join(','),
-    [meta],
-  );
-
-  const customRequest: UploadProps['customRequest'] = async (options) => {
-    const file = options.file as File;
-    const formData = new FormData();
-    formData.append('file', file, file.name);
-    formData.append('main_contract_id', String(mainContractId));
-    if (subContractId !== undefined && subContractId !== null) {
-      formData.append('sub_contract_id', String(subContractId));
-    }
-    formData.append('file_module', fileModule);
-    if (recordId !== undefined && recordId !== null) {
-      formData.append('record_id', String(recordId));
-    }
-    if (uploadTag) {
-      formData.append('file_tag', uploadTag);
-    }
-    if (uploadRemarks.trim()) {
-      formData.append('remarks', uploadRemarks.trim());
-    }
-
-    uploadCountRef.current += 1;
-    setUploading(true);
-    try {
-      const res = await uploadFileRequest(formData);
-      options.onSuccess?.(res as unknown as Record<string, unknown>);
-      message.success(`「${file.name}」上传成功`);
-      await loadList();
-      onChanged?.();
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error('上传失败');
-      options.onError?.(err);
-      message.error(err.message);
-    } finally {
-      uploadCountRef.current = Math.max(uploadCountRef.current - 1, 0);
-      if (uploadCountRef.current === 0) {
-        setUploading(false);
-      }
-    }
-  };
-
-  const handleArchive = async () => {
-    setArchiving(true);
-    try {
-      await downloadArchive(mainContractId, subContractId ?? undefined);
-      message.success('打包下载已开始');
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : '打包下载失败');
-    } finally {
-      setArchiving(false);
-    }
-  };
 
   const handleDownload = async (record: FileItem) => {
     try {
@@ -266,7 +199,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   const openEdit = (record: FileItem) => {
     setEditing(record);
     setEditTag(record.file_tag ?? undefined);
-    setEditRemarks(record.remarks ?? '');
     setEditOpen(true);
   };
 
@@ -276,7 +208,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
     try {
       await updateFile(editing.id, {
         file_tag: editTag ?? null,
-        remarks: editRemarks.trim() ? editRemarks.trim() : null,
         version: editing.version,
       });
       message.success('已保存');
@@ -314,23 +245,16 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
         ),
     },
     {
-      title: '文件名与说明',
+      title: '文件名',
       dataIndex: 'orig_filename',
       render: (_, record) => (
-        <Flex vertical gap={2}>
-          <Typography.Link
-            ellipsis
-            onClick={() => handlePreview(record)}
-            title={record.orig_filename}
-          >
-            {record.orig_filename}
-          </Typography.Link>
-          {record.remarks ? (
-            <Typography.Text type="secondary" ellipsis>
-              {record.remarks}
-            </Typography.Text>
-          ) : null}
-        </Flex>
+        <Typography.Link
+          ellipsis
+          onClick={() => handlePreview(record)}
+          title={record.orig_filename}
+        >
+          {record.orig_filename}
+        </Typography.Link>
       ),
     },
     {
@@ -349,28 +273,29 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
     {
       title: '操作',
       key: 'actions',
-      width: editable ? 230 : 130,
+      width: editable ? 120 : 60,
       render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => handlePreview(record)}
-          >
-            预览
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => handleDownload(record)}
-          >
-            下载
-          </Button>
+        <Space size={0}>
+          <Tooltip title="下载">
+            <Button
+              type="link"
+              size="small"
+              icon={<DownloadOutlined />}
+              aria-label="下载"
+              onClick={() => handleDownload(record)}
+            />
+          </Tooltip>
           {editable ? (
             <>
-              <Button type="link" size="small" onClick={() => openEdit(record)}>
-                编辑
-              </Button>
+              <Tooltip title="编辑">
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<EditOutlined />}
+                  aria-label="编辑"
+                  onClick={() => openEdit(record)}
+                />
+              </Tooltip>
               <Popconfirm
                 title="确定删除该文件吗？"
                 description="将同时删除数据库记录与物理文件"
@@ -379,9 +304,15 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
                 okButtonProps={{ danger: true }}
                 onConfirm={() => handleDelete(record)}
               >
-                <Button type="link" size="small" danger>
-                  删除
-                </Button>
+                <Tooltip title="删除">
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label="删除"
+                  />
+                </Tooltip>
               </Popconfirm>
             </>
           ) : null}
@@ -392,57 +323,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
 
   return (
     <Flex vertical gap="small">
-      <Flex justify="space-between" align="center" gap="small" wrap="wrap">
-        <Space size="small">
-          <Select
-            allowClear
-            placeholder="按资料类型筛选"
-            value={filterTag}
-            onChange={(value) => setFilterTag(value)}
-            options={tagOptions}
-            style={{ width: 180 }}
-          />
-        </Space>
-        <Space size="small" wrap>
-          {editable ? (
-            <>
-              <Select
-                allowClear
-                placeholder="选择资料类型"
-                value={uploadTag}
-                onChange={(value) => setUploadTag(value)}
-                options={tagOptions}
-                style={{ width: 150 }}
-              />
-              <Input
-                placeholder="备注说明(可选)"
-                value={uploadRemarks}
-                onChange={(event) => setUploadRemarks(event.target.value)}
-                maxLength={500}
-                style={{ width: 180 }}
-              />
-              <Upload
-                customRequest={customRequest}
-                showUploadList={false}
-                multiple
-                accept={acceptExtensions || undefined}
-              >
-                <Button icon={<UploadOutlined />} loading={uploading}>
-                  上传文件
-                </Button>
-              </Upload>
-            </>
-          ) : null}
-          <Button
-            icon={<DownloadOutlined />}
-            loading={archiving}
-            onClick={handleArchive}
-          >
-            一键打包下载 (.zip)
-          </Button>
-        </Space>
-      </Flex>
-
       <Table<FileItem>
         rowKey="id"
         size="small"
@@ -462,37 +342,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
         }}
       />
 
-      {preview?.kind === 'image' ? (
-        <Image
-          src={preview.url}
-          alt={preview.name}
-          style={{ display: 'none' }}
-          preview={{
-            open: true,
-            onOpenChange: (open) => {
-              if (!open) closePreview();
-            },
-          }}
-        />
-      ) : null}
-
-      <Modal
-        title={preview?.kind === 'pdf' ? preview.name : '文件预览'}
-        open={preview?.kind === 'pdf'}
-        width="80%"
-        footer={null}
-        onCancel={closePreview}
-        destroyOnHidden
-        mask={{ closable: false }}
-      >
-        {preview?.kind === 'pdf' ? (
-          <iframe
-            title={preview.name}
-            src={preview.url}
-            style={{ width: '100%', height: '70vh', border: 0 }}
-          />
-        ) : null}
-      </Modal>
+      <FilePreviewModal preview={preview} onClose={closePreview} />
 
       <Modal
         title="编辑资料信息"
@@ -515,15 +365,6 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
             value={editTag}
             onChange={(value) => setEditTag(value)}
             options={tagOptions}
-          />
-          <Typography.Text type="secondary">备注说明</Typography.Text>
-          <Input.TextArea
-            rows={3}
-            maxLength={500}
-            showCount
-            placeholder="请输入备注说明"
-            value={editRemarks}
-            onChange={(event) => setEditRemarks(event.target.value)}
           />
         </Flex>
       </Modal>

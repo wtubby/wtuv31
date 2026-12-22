@@ -13,21 +13,19 @@ import {
   resolveAttachmentHost,
 } from '../utils/attachmentHost.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
+import { bizError, fail, parseId } from '../utils/http.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import { resolvePhysicalPath } from '../utils/paths.mjs';
 import { isOrgInScope } from '../utils/permissions.mjs';
 import {
-  bizError,
   cleanupList,
   contentDisposition,
   contentTypeOf,
   decodeOriginalName,
   extOf,
   FILE_SELECT,
-  fail,
   mapFileRow,
   moveFile,
-  parseId,
-  resolvePhysicalPath,
 } from './files.mjs';
 
 const router = Router();
@@ -147,7 +145,6 @@ function fileSnapshot(row) {
     file_type: row.file_type,
     file_path: row.file_path,
     version: row.version,
-    remarks: row.remarks ?? null,
     creator_id: row.creator_id,
   };
 }
@@ -235,18 +232,6 @@ router.post('/upload', async (req, res) => {
     const host = await resolveAttachmentHost(biz, recordId);
     assertFileScope(req.currentUser, host.orgId);
 
-    let remarks = null;
-    if (
-      body.remarks !== undefined &&
-      body.remarks !== null &&
-      String(body.remarks).trim() !== ''
-    ) {
-      remarks = String(body.remarks).trim();
-      if (remarks.length > 500) {
-        throw bizError('备注不能超过 500 个字符');
-      }
-    }
-
     const mod = await queryOne(
       'SELECT file_module, dir_suffix FROM file_modules WHERE file_module = ? LIMIT 1',
       [host.fileModule],
@@ -301,8 +286,8 @@ router.post('/upload', async (req, res) => {
         const [result] = await conn.query(
           `INSERT INTO files
              (org_id, file_module, file_tag, record_id, main_contract_id, sub_contract_id,
-              orig_filename, size, file_type, file_path, version, remarks, creator_id, created_at, updated_at)
-           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NOW(), NOW())`,
+              orig_filename, size, file_type, file_path, version, creator_id, created_at, updated_at)
+           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, NOW(), NOW())`,
           [
             host.orgId,
             host.fileModule,
@@ -313,7 +298,6 @@ router.post('/upload', async (req, res) => {
             item.size,
             item.ext,
             item.relPath,
-            remarks,
             req.currentUser.id,
           ],
         );
@@ -359,7 +343,7 @@ router.post('/upload', async (req, res) => {
   }
 });
 
-/** 编辑附件资料类型/备注 PATCH /api/record-files/:id */
+/** 编辑附件资料类型 PATCH /api/record-files/:id */
 router.patch('/:id', async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) {
@@ -447,27 +431,6 @@ router.patch('/:id', async (req, res) => {
         updates.push('file_tag = ?');
         params.push(nextTag);
         changes.file_tag = { from: existing.file_tag ?? null, to: nextTag };
-      }
-    }
-
-    if (hasOwn(body, 'remarks')) {
-      let nextRemarks = null;
-      if (
-        body.remarks !== null &&
-        body.remarks !== undefined &&
-        String(body.remarks).trim() !== ''
-      ) {
-        nextRemarks = String(body.remarks).trim();
-        if (nextRemarks.length > 500) {
-          await conn.rollback();
-          fail(res, '备注不能超过 500 个字符');
-          return;
-        }
-      }
-      if ((existing.remarks ?? null) !== nextRemarks) {
-        updates.push('remarks = ?');
-        params.push(nextRemarks);
-        changes.remarks = { from: existing.remarks ?? null, to: nextRemarks };
       }
     }
 

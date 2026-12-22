@@ -2,44 +2,23 @@ import { Router } from 'express';
 import { query, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import {
+  mainInvoicedAmtSql,
+  mainStatusSql,
+  subInvoicedAmtSql,
+  subStatusSql,
+} from '../utils/contractSql.mjs';
+import { fail, parseId } from '../utils/http.mjs';
+import {
   forbidden,
   isOrgInScope,
   requireModulePermission,
 } from '../utils/permissions.mjs';
 
-function parseId(value) {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-function fail(res, errorMessage, errorCode = '400', httpStatus = 200) {
-  res.status(httpStatus).send({
-    success: false,
-    data: null,
-    errorCode,
-    errorMessage,
-  });
-}
-
-/** 总包合同状态自动计算（与业务模块列表口径一致） */
-const MAIN_STATUS_EXPR = `CASE
-  WHEN mc.sign_date IS NULL THEN 'unsigned'
-  WHEN mc.settle_amt > 0
-    AND (SELECT COALESCE(SUM(r.rec_amt), 0) FROM receipts r WHERE r.main_contract_id = mc.id) = mc.settle_amt
-    AND (SELECT COALESCE(SUM(io2.inv_amt), 0) FROM invoice_out io2 WHERE io2.main_contract_id = mc.id) = mc.settle_amt THEN 'finalized'
-  WHEN mc.finish_date IS NOT NULL THEN 'completed'
-  ELSE 'in_progress'
-END`;
+/** 总包合同状态自动计算（与业务模块列表口径一致，定义见 contractSql.mjs） */
+const MAIN_STATUS_EXPR = mainStatusSql('mc');
 
 /** 分包合同状态自动计算（与业务模块列表口径一致） */
-const SUB_STATUS_EXPR = `CASE
-  WHEN sc.sign_date IS NULL THEN 'unsigned'
-  WHEN sc.settle_amt > 0
-    AND (SELECT COALESCE(SUM(p.pay_amt), 0) FROM payments p WHERE p.sub_contract_id = sc.id) = sc.settle_amt
-    AND (SELECT COALESCE(SUM(ii2.inv_amt), 0) FROM invoice_in ii2 WHERE ii2.sub_contract_id = sc.id) = sc.settle_amt THEN 'finalized'
-  WHEN mc.finish_date IS NOT NULL THEN 'completed'
-  ELSE 'in_progress'
-END`;
+const SUB_STATUS_EXPR = subStatusSql('sc', 'mc');
 
 const OUT_CONFIG = {
   moduleKey: 'out',
@@ -52,8 +31,8 @@ const OUT_CONFIG = {
   contractSql: `SELECT mc.id, mc.contract_name, mc.org_id, mc.client_id,
       mc.contract_amt, mc.settle_amt, mc.settle_date,
       COALESCE(mc.client_name, c.name) AS client_name,
-      COALESCE(o.name, mc.org_name) AS org_name,
-      (SELECT COALESCE(SUM(io2.inv_amt), 0) FROM invoice_out io2 WHERE io2.main_contract_id = mc.id) AS total_invoiced,
+      COALESCE(mc.org_name, o.name) AS org_name,
+      ${mainInvoicedAmtSql('mc')} AS total_invoiced,
       (${MAIN_STATUS_EXPR}) AS status
     FROM main_contracts mc
     LEFT JOIN orgs o ON o.id = mc.org_id
@@ -72,9 +51,9 @@ const IN_CONFIG = {
     LEFT JOIN orgs o ON o.id = ii.org_id`,
   contractSql: `SELECT sc.id, sc.contract_name, sc.org_id, sc.vendor_id, sc.main_contract_id,
       sc.contract_amt, sc.settle_amt, sc.settle_date,
-      COALESCE(c.name, sc.vendor_name) AS vendor_name,
-      COALESCE(o.name, sc.org_name) AS org_name,
-      (SELECT COALESCE(SUM(ii2.inv_amt), 0) FROM invoice_in ii2 WHERE ii2.sub_contract_id = sc.id) AS total_invoiced,
+      COALESCE(sc.vendor_name, c.name) AS vendor_name,
+      COALESCE(sc.org_name, o.name) AS org_name,
+      ${subInvoicedAmtSql('sc')} AS total_invoiced,
       (${SUB_STATUS_EXPR}) AS status
     FROM sub_contracts sc
     LEFT JOIN main_contracts mc ON mc.id = sc.main_contract_id

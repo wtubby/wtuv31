@@ -14,8 +14,8 @@ const OPTION_SQL = {
   companies:
     'SELECT id AS value, name AS label FROM company WHERE is_active = 1 ORDER BY id ASC',
   'main-contracts':
-    'SELECT mc.id AS value, mc.contract_name AS label, COALESCE(o.name, mc.org_name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC',
-  'sub-contracts': `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(o.name, sc.org_name) AS org_name, COALESCE(c.name, sc.vendor_name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
+    'SELECT mc.id AS value, mc.contract_name AS label, COALESCE(mc.org_name, o.name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC',
+  'sub-contracts': `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(sc.org_name, o.name) AS org_name, COALESCE(sc.vendor_name, c.name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
   'file-modules':
     'SELECT file_module AS value, description AS label, host_scope FROM file_modules ORDER BY file_module ASC',
   'file-tags':
@@ -126,17 +126,26 @@ router.get('/contract-parties/:kind/:id', async (req, res) => {
     });
     return;
   }
-  const kind = req.params.kind === 'main' ? 'main' : 'sub';
+  const kind = req.params.kind;
+  if (kind !== 'main' && kind !== 'sub') {
+    res.send({
+      success: false,
+      data: null,
+      errorCode: '400',
+      errorMessage: '合同类型不合法',
+    });
+    return;
+  }
   try {
     const scope = visibleOrgId(req.currentUser);
     const scopeSql = scope !== null ? 'AND t.org_id = ?' : '';
     const sql =
       kind === 'main'
-        ? `SELECT COALESCE(c.name, t.client_name) AS payer_name
+        ? `SELECT COALESCE(t.client_name, c.name) AS payer_name
            FROM main_contracts t
            LEFT JOIN company c ON c.id = t.client_id
            WHERE t.id = ? ${scopeSql}`
-        : `SELECT COALESCE(o.name, t.org_name) AS payer_name
+        : `SELECT COALESCE(t.org_name, o.name) AS payer_name
            FROM sub_contracts t
            LEFT JOIN orgs o ON o.id = t.org_id
            WHERE t.id = ? ${scopeSql}`;
@@ -177,7 +186,7 @@ router.get('/:key', async (req, res) => {
     if (req.params.key === 'main-contracts' && scope !== null) {
       rows = await query(
         `SELECT mc.id AS value, mc.contract_name AS label,
-                COALESCE(o.name, mc.org_name) AS org_name,
+                COALESCE(mc.org_name, o.name) AS org_name,
                 COALESCE(mc.client_name, c.name) AS client_name,
                 mc.org_id, mc.contract_amt
          FROM main_contracts mc
@@ -190,8 +199,8 @@ router.get('/:key', async (req, res) => {
     } else if (req.params.key === 'sub-contracts' && scope !== null) {
       rows = await query(
         `SELECT sc.id AS value, sc.contract_name AS label,
-                COALESCE(o.name, sc.org_name) AS org_name,
-                COALESCE(c.name, sc.vendor_name) AS vendor_name,
+                COALESCE(sc.org_name, o.name) AS org_name,
+                COALESCE(sc.vendor_name, c.name) AS vendor_name,
                 sc.org_id, sc.contract_amt,
                 ${bondSummarySql('sc')} AS bond_summary
          FROM sub_contracts sc
