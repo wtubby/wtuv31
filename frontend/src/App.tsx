@@ -10,17 +10,16 @@ import router from '@/router/routes';
 import { AppSettingsProvider } from '@/stores/appSettingsStore';
 import { AuthProvider } from '@/stores/authStore';
 
-/** 将 App 上下文中的 message/notification 注入请求错误处理 */
+/** 将 App 上下文中的 message 注入请求错误处理 */
 const AntdFeedbackBridge: FC = () => {
   const apis = AntdApp.useApp();
   useEffect(() => {
     const feedback: FeedbackApis = {
       message: apis.message,
-      notification: apis.notification,
     };
     setFeedbackApis(feedback);
     return () => setFeedbackApis(null);
-  }, [apis.message, apis.notification]);
+  }, [apis.message]);
   return null;
 };
 

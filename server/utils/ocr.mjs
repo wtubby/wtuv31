@@ -1,19 +1,11 @@
 import { query } from '../db.mjs';
+import { bizError } from './http.mjs';
 
 const TOKEN_URL = 'https://aip.baidubce.com/oauth/2.0/token';
 const VAT_INVOICE_URL = 'https://aip.baidubce.com/rest/2.0/ocr/v1/vat_invoice';
 
 const IMAGE_EXT_SET = new Set(['jpg', 'jpeg', 'png', 'bmp']);
 export const OCR_EXT_SET = new Set(['jpg', 'jpeg', 'png', 'bmp', 'pdf', 'ofd']);
-
-/** OCR 业务错误（统一信封由路由层输出） */
-function ocrError(message, errorCode = 'OCR_FAILED', httpStatus = 200) {
-  const error = new Error(message);
-  error.isBiz = true;
-  error.errorCode = errorCode;
-  error.httpStatus = httpStatus;
-  return error;
-}
 
 /** 读取 sys_settings 中的 OCR 开关与凭据 */
 export async function loadOcrSettings() {
@@ -44,10 +36,10 @@ async function fetchJson(url, options, timeoutMs = 15000) {
   try {
     json = await res.json();
   } catch {
-    throw ocrError('发票识别服务返回异常，请稍后重试', 'OCR_FAILED', 200);
+    throw bizError('发票识别服务返回异常，请稍后重试', 'OCR_FAILED', 200);
   }
   if (!res.ok && !json) {
-    throw ocrError(`发票识别服务请求失败（HTTP ${res.status}）`);
+    throw bizError(`发票识别服务请求失败（HTTP ${res.status}）`, 'OCR_FAILED');
   }
   return json;
 }
@@ -73,8 +65,9 @@ async function getAccessToken(
   });
   if (!json?.access_token) {
     const msg = json?.error_description || json?.error || '获取识别令牌失败';
-    throw ocrError(
+    throw bizError(
       `发票识别鉴权失败：${msg}，请检查识别 API Key / Secret Key 配置`,
+      'OCR_FAILED',
     );
   }
   const expiresIn = Number(json.expires_in) || 2592000;
@@ -108,9 +101,12 @@ const OCR_ERROR_MESSAGES = {
 function mapOcrError(json) {
   const code = Number(json?.error_code);
   const known = OCR_ERROR_MESSAGES[code];
-  if (known) return ocrError(known, `OCR_${code}`);
+  if (known) return bizError(known, `OCR_${code}`);
   const msg = json?.error_msg ? `：${json.error_msg}` : '';
-  return ocrError(`发票识别失败（错误码 ${json?.error_code ?? '未知'}${msg}）`);
+  return bizError(
+    `发票识别失败（错误码 ${json?.error_code ?? '未知'}${msg}）`,
+    'OCR_FAILED',
+  );
 }
 
 async function callVatInvoice(token, bodyText) {
@@ -215,14 +211,17 @@ function normalizeVatInvoice(words = {}) {
 export async function recognizeInvoice({ buffer, ext }) {
   const settings = await loadOcrSettings();
   if (!settings.enabled) {
-    throw ocrError(
+    throw bizError(
       '发票识别未开启，请先在系统设置中启用并配置识别凭据',
       'OCR_DISABLED',
     );
   }
   const lowerExt = String(ext || '').toLowerCase();
   if (!OCR_EXT_SET.has(lowerExt)) {
-    throw ocrError('仅支持 jpg/jpeg/png/bmp 图片、PDF 或 OFD 发票文件');
+    throw bizError(
+      '仅支持 jpg/jpeg/png/bmp 图片、PDF 或 OFD 发票文件',
+      'OCR_FAILED',
+    );
   }
   let field = 'image';
   if (lowerExt === 'pdf') {
@@ -230,7 +229,10 @@ export async function recognizeInvoice({ buffer, ext }) {
   } else if (lowerExt === 'ofd') {
     field = 'ofd_file';
   } else if (!IMAGE_EXT_SET.has(lowerExt)) {
-    throw ocrError('仅支持 jpg/jpeg/png/bmp 图片、PDF 或 OFD 发票文件');
+    throw bizError(
+      '仅支持 jpg/jpeg/png/bmp 图片、PDF 或 OFD 发票文件',
+      'OCR_FAILED',
+    );
   }
 
   const base64 = buffer.toString('base64');
@@ -238,8 +240,9 @@ export async function recognizeInvoice({ buffer, ext }) {
   form.set(field, base64);
   const bodyText = form.toString();
   if (bodyText.length > 8 * 1024 * 1024) {
-    throw ocrError(
+    throw bizError(
       '文件过大，发票识别要求 base64 编码并 urlencode 后不超过 8MB',
+      'OCR_FAILED',
     );
   }
 

@@ -26,13 +26,13 @@ import {
 import { BOND_PLAN_FORM_OPTIONS, BOND_TYPE } from '@/constants/enums';
 
 /** 新建分包合同时可约定的下游担保类型（顺序固定：履约 / 民工 / 其他） */
-export const SUB_CONTRACT_BOND_TYPES = [
+const SUB_CONTRACT_BOND_TYPES = [
   'performance',
   'migrant_worker',
   'other',
 ] as const;
 
-export type SubContractBondType = (typeof SUB_CONTRACT_BOND_TYPES)[number];
+type SubContractBondType = (typeof SUB_CONTRACT_BOND_TYPES)[number];
 
 /** 各类担保占合同金额的默认比例（%）；未配置的类型不预填比例 */
 const DEFAULT_BOND_RATIO: Partial<Record<SubContractBondType, number>> = {
@@ -41,7 +41,7 @@ const DEFAULT_BOND_RATIO: Partial<Record<SubContractBondType, number>> = {
 };
 
 /** 表单字段名：bond_<type>_<field>，由新建成功回调读取 */
-export function bondFieldName(
+function bondFieldName(
   type: SubContractBondType,
   field: 'enabled' | 'plan_amt' | 'ratio' | 'plan_form',
 ) {
@@ -102,7 +102,10 @@ const BondItemFields: FC<{
   type: SubContractBondType;
   /** 编辑态已存在的下游担保（回填来源），新建态为 null/undefined */
   seed?: BondItem | null;
-}> = ({ form, type, seed }) => {
+  /** 非空表示该项已锁定（非待登记担保或同类型存在多条记录），只展示不可修改 */
+  lockReason?: string | null;
+}> = ({ form, type, seed, lockReason }) => {
+  const locked = Boolean(lockReason);
   const enabledField = bondFieldName(type, 'enabled');
   const amountField = bondFieldName(type, 'plan_amt');
   const ratioField = bondFieldName(type, 'ratio');
@@ -170,7 +173,9 @@ const BondItemFields: FC<{
         >
           <Switch
             size="small"
+            disabled={locked}
             onChange={(checked) => {
+              if (locked) return;
               // 用户手动开关时重置联动方向：关闭后清空金额/比例/形式，
               // 重新开启按默认比例驱动金额
               if (!checked) {
@@ -198,11 +203,13 @@ const BondItemFields: FC<{
         >
           <InputNumber
             controls={false}
+            disabled={locked}
             style={{ width: 110 }}
             min={0}
             precision={2}
             placeholder="请输入金额"
             onChange={() => {
+              if (locked) return;
               driveBy.current = 'amount';
             }}
           />
@@ -218,6 +225,7 @@ const BondItemFields: FC<{
           style={{ marginBottom: 0 }}
         >
           <InputNumber
+            disabled={locked}
             style={{ width: 110 }}
             min={0}
             max={100}
@@ -225,6 +233,7 @@ const BondItemFields: FC<{
             suffix="%"
             placeholder="按合同比例"
             onChange={() => {
+              if (locked) return;
               driveBy.current = 'ratio';
             }}
           />
@@ -239,12 +248,30 @@ const BondItemFields: FC<{
           wrapperCol={{ flex: 1 }}
           style={{ marginBottom: 0 }}
         >
-          <Segmented options={BOND_PLAN_FORM_OPTIONS} block />
+          <Segmented options={BOND_PLAN_FORM_OPTIONS} block disabled={locked} />
         </Form.Item>
       </Col>
+      {locked ? (
+        <Col span={24} style={{ marginTop: 4 }}>
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            {lockReason}
+          </Typography.Text>
+        </Col>
+      ) : null}
     </Row>
   );
 };
+
+/**
+ * 按类型统计现有担保记录条数：同类型并存多条时表单不再静默只操作最新一条
+ */
+function countByType(bonds: BondItem[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const bond of bonds) {
+    map.set(bond.type, (map.get(bond.type) ?? 0) + 1);
+  }
+  return map;
+}
 
 /**
  * 按类型取最新登记的一条担保（id 最大）——「维护口径」：
@@ -273,14 +300,16 @@ export const SubContractBondFields: FC<{
   subContractId?: number;
   onLoadStateChange?: (state: BondLoadState) => void;
 }> = ({ form, subContractId, onLoadStateChange }) => {
-  // 编辑态：按类型缓存已存在的最新担保，供各字段回填
+  // 编辑态：按类型缓存已存在的最新担保及记录条数，供回填与锁定判断
   const [seedMap, setSeedMap] = useState<Map<string, BondItem>>(new Map());
+  const [countMap, setCountMap] = useState<Map<string, number>>(new Map());
   const [loadState, setLoadState] = useState<BondLoadState>('ready');
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (!subContractId) {
       setSeedMap(new Map());
+      setCountMap(new Map());
       setLoadState('ready');
       onLoadStateChange?.('ready');
       return;
@@ -292,6 +321,7 @@ export const SubContractBondFields: FC<{
       .then((bonds) => {
         if (cancelled) return;
         setSeedMap(latestByType(bonds));
+        setCountMap(countByType(bonds));
         setLoadState('ready');
         onLoadStateChange?.('ready');
       })
@@ -299,6 +329,7 @@ export const SubContractBondFields: FC<{
         if (cancelled) return;
         // 加载失败必须保留明确的错误态，不能把已有担保当成“全部未开启”继续保存
         setSeedMap(new Map());
+        setCountMap(new Map());
         setLoadState('error');
         onLoadStateChange?.('error');
       });
@@ -329,14 +360,26 @@ export const SubContractBondFields: FC<{
           }
         />
       ) : null}
-      {SUB_CONTRACT_BOND_TYPES.map((type) => (
-        <BondItemFields
-          key={type}
-          form={form}
-          type={type}
-          seed={seedMap.get(type) ?? null}
-        />
-      ))}
+      {SUB_CONTRACT_BOND_TYPES.map((type) => {
+        const seed = seedMap.get(type) ?? null;
+        const count = countMap.get(type) ?? 0;
+        // 同类型多条记录不再静默只操作最新一条；非待登记担保锁定只读
+        const lockReason =
+          count > 1
+            ? '该类型存在多条担保记录，请前往担保管理处理'
+            : seed && seed.status !== 'pending'
+              ? '已登记/流转中，请前往担保管理操作'
+              : null;
+        return (
+          <BondItemFields
+            key={type}
+            form={form}
+            type={type}
+            seed={seed}
+            lockReason={lockReason}
+          />
+        );
+      })}
     </Flex>
   );
 };
@@ -382,19 +425,19 @@ export async function createSubContractBonds(
   return { created, failed };
 }
 
-export interface SubContractBondSyncResult {
+interface SubContractBondSyncResult {
   created: number;
   updated: number;
   deleted: number;
   failed: number;
   /** 查询失败导致整个同步过程未执行 */
   aborted: boolean;
-  /** 非待登记担保受保护，未随合同表单开关删除 */
+  /** 非待登记担保或同类型多条记录受保护，未随合同表单开关变更 */
   protected: number;
 }
 
 /** 提示级别：success 用 message.success，warning 用 message.warning */
-export type BondSyncNotice = { level: 'success' | 'warning'; text: string };
+type BondSyncNotice = { level: 'success' | 'warning'; text: string };
 
 /** 新建合同后担保创建结果的提示文案 */
 export function describeBondCreateResult(result: {
@@ -433,7 +476,7 @@ export function describeBondSyncResult(
   if (result.created > 0) parts.push(`新增 ${result.created}`);
   if (result.updated > 0) parts.push(`更新 ${result.updated}`);
   if (result.deleted > 0) parts.push(`删除 ${result.deleted}`);
-  if (result.protected > 0) parts.push(`保留非待登记 ${result.protected}`);
+  if (result.protected > 0) parts.push(`保留受保护 ${result.protected}`);
   if (result.failed > 0) parts.push(`失败 ${result.failed}`);
   if (parts.length === 0) {
     return null;
@@ -446,6 +489,7 @@ export function describeBondSyncResult(
 
 /**
  * 编辑分包合同成功后，按表单中的担保约定同步下游担保（每类型一条）：
+ * - 同类型存在多条记录 → 视为受保护，不做任何增删改，避免只操作最新一条
  * - 勾选且已存在 → pending 记录金额/形式变化时更新；非 pending 记录只读保留并计入 protected
  * - 勾选且不存在 → 新建
  * - 取消勾选且已存在 → 仅删除 pending 记录，非 pending 保留
@@ -475,7 +519,13 @@ export async function syncSubContractBonds(
     };
   }
   const byType = latestByType(bonds);
+  const counts = countByType(bonds);
   for (const type of SUB_CONTRACT_BOND_TYPES) {
+    // 同类型并存多条：无法确定该操作哪一条，保持原样并计入受保护
+    if ((counts.get(type) ?? 0) > 1) {
+      protectedCount += 1;
+      continue;
+    }
     const enabled = Boolean(values[bondFieldName(type, 'enabled')]);
     const existing = byType.get(type);
     if (enabled) {

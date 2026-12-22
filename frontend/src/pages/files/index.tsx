@@ -29,25 +29,12 @@ import {
   queryFilesMeta,
 } from '@/api/files';
 import FilePreviewModal from '@/components/FilePreviewModal';
-
-const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
-
-function formatFileSize(size: number | string): string {
-  const value = Number(size);
-  if (!Number.isFinite(value) || value < 0) return '-';
-  if (value >= 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  return `${(value / 1024).toFixed(1)} KB`;
-}
-
-function extOf(record: FileItem): string {
-  const ext = (record.file_type || '').toLowerCase().trim();
-  if (ext) return ext.replace(/^\./, '');
-  const name = record.orig_filename || '';
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
-}
+import { useFilePreview } from '@/components/FilePreviewModal/useFilePreview';
+import {
+  extOfFile,
+  formatFileSize,
+  IMAGE_PREVIEW_EXTENSIONS,
+} from '@/utils/file';
 
 /** 文件管理：全局文件列表，按模块筛选/搜索文件名，支持预览、下载与删除 */
 const FilePage: React.FC = () => {
@@ -62,12 +49,7 @@ const FilePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
-  const [preview, setPreview] = useState<{
-    kind: 'pdf' | 'image';
-    url: string;
-    name: string;
-  } | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
+  const { preview, openPreview, closePreview } = useFilePreview();
   const keywordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -79,9 +61,6 @@ const FilePage: React.FC = () => {
   useEffect(
     () => () => {
       if (keywordTimer.current) clearTimeout(keywordTimer.current);
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
     },
     [],
   );
@@ -146,21 +125,9 @@ const FilePage: React.FC = () => {
     }, 300);
   };
 
-  const revokePreviewUrl = () => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
-  };
-
-  const closePreview = () => {
-    setPreview(null);
-    revokePreviewUrl();
-  };
-
   const handlePreview = async (record: FileItem) => {
-    const ext = extOf(record);
-    const isImage = IMAGE_EXTENSIONS.has(ext);
+    const ext = extOfFile(record);
+    const isImage = IMAGE_PREVIEW_EXTENSIONS.has(ext);
     const isPdf = ext === 'pdf';
     if (!isImage && !isPdf) {
       message.warning('仅支持图片和 PDF 在线预览，请下载后查看');
@@ -168,14 +135,7 @@ const FilePage: React.FC = () => {
     }
     try {
       const blob = await fetchPreviewBlob(record.id);
-      revokePreviewUrl();
-      const url = URL.createObjectURL(blob);
-      previewUrlRef.current = url;
-      setPreview({
-        kind: isPdf ? 'pdf' : 'image',
-        url,
-        name: record.orig_filename,
-      });
+      openPreview(blob, record.orig_filename, isPdf ? 'pdf' : 'image');
     } catch (error) {
       message.error(error instanceof Error ? error.message : '预览失败');
     }

@@ -31,12 +31,17 @@ import ocrRouter from './routes/ocr.mjs';
 import optionsRouter from './routes/options.mjs';
 import recordFilesRouter from './routes/recordFiles.mjs';
 import usersRouter from './routes/users.mjs';
+import { MySqlSessionStore } from './sessionStore.mjs';
 
 const app = express();
 const PORT = Number(process.env.API_PORT || 3050);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 app.disable('x-powered-by');
+if (IS_PROD) {
+  // 生产环境通常位于 HTTPS 反向代理后，信任一层代理以识别 HTTPS（secure Cookie 依赖 req.secure）
+  app.set('trust proxy', 1);
+}
 // 业务写接口均为 JSON，限制请求体体积挡住超大包；附件与 OCR 走 multipart 不受此限
 app.use(express.json({ limit: '2mb' }));
 
@@ -47,14 +52,15 @@ if (IS_PROD && !sessionSecret) {
   process.exit(1);
 }
 
-// 本地开发使用的内存 session；生产环境需替换为 Redis / MySQL store
+// 会话持久化到 MySQL（sessions 表），支持多进程与重启后保持登录态
 app.use(
   session({
     name: SESSION_COOKIE_NAME,
     secret: sessionSecret || 'wtu-local-dev-secret',
+    store: new MySqlSessionStore(),
     resave: false,
     saveUninitialized: false,
-    // 空闲超时：每次响应刷新会话与 Cookie 有效期（连续 8 小时无操作才过期）
+    // 空闲超时：每次响应刷新会话与 Cookie 有效期（连续 8 小时无操作才过期）；绝对上限在会话校验中检查
     rolling: true,
     cookie: {
       ...SESSION_COOKIE_OPTIONS,

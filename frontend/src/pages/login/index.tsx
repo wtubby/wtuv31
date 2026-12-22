@@ -40,11 +40,10 @@ const LoginPage: FC = () => {
       if (res.status === 'ok') {
         message.success('登录成功！');
         const current = await refreshUser();
-        if (current) {
-          navigate(redirectUrl, { replace: true });
-        } else {
+        if (!current) {
           setErrorText('登录成功但获取用户信息失败，请重试');
         }
+        // 成功时由上方 useEffect 监听 user 变化统一跳转，避免双出口重复 navigate
         return;
       }
       setErrorText('错误的用户名或密码');

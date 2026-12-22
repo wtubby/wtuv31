@@ -4,6 +4,7 @@ import {
   App,
   Col,
   DatePicker,
+  Flex,
   Form,
   Input,
   InputNumber,
@@ -374,11 +375,17 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
   onCancel,
   onSuccess,
 }) => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
   const isCash = record?.actual_form === 'cash';
   const typeText = enumText(BOND_TYPE, record?.type ?? '', '-');
+  const actualAmt =
+    record?.actual_amt !== null &&
+    record?.actual_amt !== undefined &&
+    record?.actual_amt !== ''
+      ? Number(record.actual_amt)
+      : null;
 
   useEffect(() => {
     if (!open || !record) return;
@@ -386,27 +393,71 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
     form.setFieldsValue({
       close_date: dayjs(),
       refund_amt:
-        record.actual_form === 'cash' && record.actual_amt !== null
-          ? Number(record.actual_amt)
+        record.actual_form === 'cash' && actualAmt !== null
+          ? actualAmt
           : undefined,
       payee_acct_name: record.payer_acct_name ?? '',
       payee_acct_no: record.payer_acct_no ?? '',
       payee_acct_bank: record.payer_acct_bank ?? '',
       remarks: record.remarks ?? '',
     });
-  }, [open, record, form]);
+  }, [open, record, form, actualAmt]);
 
   const handleFinish = async (values: Record<string, any>) => {
     if (!record || submitting) return;
+    const closeDate = formatDayjs(values.close_date) ?? '';
+    const refundAmt = isCash ? Number(values.refund_amt) : null;
+    const payeeName = isCash ? trimOrNull(values.payee_acct_name) : null;
+    const payeeNo = isCash ? trimOrNull(values.payee_acct_no) : null;
+    const payeeBank = isCash ? trimOrNull(values.payee_acct_bank) : null;
+    const isLetter = record.actual_form === 'letter';
+    const payeeText = isCash
+      ? [payeeName, payeeNo, payeeBank].filter(Boolean).join(' / ') || '-'
+      : '不涉及（保函解除）';
+    // 全额一次性退还口径：小于实缴金额会整单终结且不可撤销，确认前醒目提醒
+    const partialRefund =
+      isCash &&
+      actualAmt !== null &&
+      refundAmt !== null &&
+      refundAmt < actualAmt;
+    const confirmed = await new Promise<boolean>((resolve) => {
+      modal.confirm({
+        title: isLetter ? '确认解除保函' : '确认退还担保',
+        content: (
+          <Flex vertical gap={6}>
+            <div>实际终止日期：{closeDate || '-'}</div>
+            <div>
+              实际退还金额：
+              {isCash ? formatCurrency(refundAmt) : '不涉及（保函解除）'}
+            </div>
+            <div>出款账户：{payeeText}</div>
+            {partialRefund ? (
+              <Alert
+                type="error"
+                showIcon
+                style={{ marginTop: 8 }}
+                title="当前退还金额小于实缴金额，提交后整单将变为已退还且不可撤销，请确认是否继续"
+              />
+            ) : null}
+          </Flex>
+        ),
+        okText: isLetter ? '确认解除' : '确认退还',
+        cancelText: '取消',
+        okButtonProps: { danger: true },
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+    if (!confirmed) return;
     setSubmitting(true);
     try {
       const res = await refundBond(record.id, {
         version: record.version,
-        close_date: formatDayjs(values.close_date) ?? '',
-        refund_amt: isCash ? Number(values.refund_amt) : null,
-        payee_acct_name: isCash ? trimOrNull(values.payee_acct_name) : null,
-        payee_acct_no: isCash ? trimOrNull(values.payee_acct_no) : null,
-        payee_acct_bank: isCash ? trimOrNull(values.payee_acct_bank) : null,
+        close_date: closeDate,
+        refund_amt: refundAmt,
+        payee_acct_name: payeeName,
+        payee_acct_no: payeeNo,
+        payee_acct_bank: payeeBank,
         remarks: trimOrNull(values.remarks),
       });
       message.success(
@@ -471,11 +522,35 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
               <Form.Item
                 name="refund_amt"
                 label="实际退还金额"
-                rules={[{ required: true, message: '请填写实际退还金额' }]}
+                rules={[
+                  { required: true, message: '请填写实际退还金额' },
+                  {
+                    validator: (_rule: unknown, value: unknown) => {
+                      if (
+                        value === undefined ||
+                        value === null ||
+                        value === ''
+                      ) {
+                        return Promise.resolve();
+                      }
+                      const num = Number(value);
+                      if (!Number.isFinite(num) || num < 0) {
+                        return Promise.reject(
+                          new Error('实际退还金额不能小于 0'),
+                        );
+                      }
+                      if (actualAmt !== null && num > actualAmt) {
+                        return Promise.reject(
+                          new Error('实际退还金额不能超过实际缴纳金额'),
+                        );
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]}
                 extra={
-                  record?.actual_amt !== null &&
-                  record?.actual_amt !== undefined
-                    ? `不得超过实缴金额 ${formatCurrency(record.actual_amt)}`
+                  actualAmt !== null
+                    ? `不得超过实缴金额 ${formatCurrency(actualAmt)}`
                     : undefined
                 }
               >
@@ -483,12 +558,7 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
                   controls={false}
                   style={{ width: '100%' }}
                   min={0}
-                  max={
-                    record?.actual_amt !== null &&
-                    record?.actual_amt !== undefined
-                      ? Number(record.actual_amt)
-                      : undefined
-                  }
+                  max={actualAmt ?? undefined}
                   precision={2}
                   prefix="¥"
                   placeholder="请输入退还金额"

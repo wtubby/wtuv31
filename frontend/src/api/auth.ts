@@ -1,13 +1,13 @@
 import type { ModulePermission } from '@/constants/permissions';
 import { request } from './request';
 
-export interface LoginParams {
+interface LoginParams {
   username: string;
   password: string;
   type?: string;
 }
 
-export interface LoginResult {
+interface LoginResult {
   status: 'ok' | 'error';
   type?: string;
   currentAuthority?: string;
@@ -18,8 +18,6 @@ export interface CurrentUser {
   name: string;
   userid: string;
   access: string;
-  title?: string;
-  email?: string;
   avatar?: string;
   /** 当前用户各业务模块权限（后端 /api/currentUser 下发） */
   permissions?: ModulePermission[];
@@ -47,6 +45,6 @@ export async function queryCurrentUser() {
 export async function logoutAccount() {
   return request<{ success: boolean; data: Record<string, never> }>(
     '/api/login/outLogin',
-    { method: 'POST' },
+    { method: 'POST', skipErrorHandler: true },
   );
 }

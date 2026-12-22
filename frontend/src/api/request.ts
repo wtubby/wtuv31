@@ -4,32 +4,31 @@ import axios from 'axios';
 
 export interface FeedbackApis {
   message: ReturnType<typeof App.useApp>['message'];
-  notification: ReturnType<typeof App.useApp>['notification'];
 }
 
 let feedbackApis: FeedbackApis | null = null;
 
-/** 登录失效提示的全局去重标记，避免并发 401 弹出多条相同提示 */
+/** 登录失效去重标记：事件广播与错误提示各最多一次，避免并发 401 重复处理 */
+let unauthorizedBroadcasted = false;
 let unauthorizedNotified = false;
 
-/** 登录成功后（或任意请求成功）复位去重标记，供测试与重新登录时调用 */
+/** 显式复位登录失效去重标记（登录成功 / 刷新用户信息成功后调用） */
 export function resetUnauthorizedNotice() {
+  unauthorizedBroadcasted = false;
   unauthorizedNotified = false;
 }
 
-function shouldNotifyUnauthorized(): boolean {
-  if (typeof window === 'undefined') return false;
-  // 已在登录页时静默处理，仅保留事件广播
-  if (window.location.pathname === '/login') return false;
-  if (unauthorizedNotified) return false;
-  unauthorizedNotified = true;
-  return true;
+/** 广播登录失效事件（一次失效周期只广播一次，由 AuthProvider 清理登录态） */
+function dispatchUnauthorized() {
+  if (typeof window === 'undefined' || unauthorizedBroadcasted) return;
+  unauthorizedBroadcasted = true;
+  window.dispatchEvent(new CustomEvent('wtu:unauthorized'));
 }
 
-function dispatchUnauthorized() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('wtu:unauthorized'));
-  }
+/** 广播权限变更事件（由 AuthProvider 节流刷新当前用户权限） */
+function dispatchForbidden() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('wtu:forbidden'));
 }
 
 /**
@@ -38,84 +37,48 @@ function dispatchUnauthorized() {
  */
 export function notifyUnauthorized() {
   dispatchUnauthorized();
-  if (shouldNotifyUnauthorized()) {
-    showMessage('登录已失效，请重新登录', 'error', 'auth-unauthorized');
+  if (typeof window === 'undefined') return;
+  // 已在登录页时静默处理，仅保留事件广播
+  if (window.location.pathname === '/login') return;
+  if (unauthorizedNotified) return;
+  unauthorizedNotified = true;
+  showMessage('登录已失效，请重新登录', 'error', 'auth-unauthorized');
+}
+
+/** 统一处理直连 fetch 的登录失效 / 权限变更响应（上传、预览、OCR 等） */
+export function checkAuthResponse(res: Response) {
+  if (res.status === 401) {
+    notifyUnauthorized();
+  } else if (res.status === 403) {
+    dispatchForbidden();
   }
 }
 
 /**
- * 由 App 内的桥接组件注入 message/notification 实例，
+ * 由 App 内的桥接组件注入 message 实例，
  * 让请求错误提示能够消费 ConfigProvider 上下文（主题、locale 等）。
  */
 export function setFeedbackApis(apis: FeedbackApis | null) {
   feedbackApis = apis;
 }
 
-export enum ErrorShowType {
-  SILENT = 0,
-  WARN_MESSAGE = 1,
-  ERROR_MESSAGE = 2,
-  NOTIFICATION = 3,
-  REDIRECT = 9,
-}
-
-export interface ResponseStructure {
+/** 后端统一响应信封 */
+export interface ApiResult<T = unknown> {
   success: boolean;
-  data: unknown;
+  data: T;
   errorCode?: string | number;
   errorMessage?: string;
-  showType?: ErrorShowType;
 }
 
 export class BizError extends Error {
   errorCode?: string | number;
   errorMessage?: string;
-  showType?: ErrorShowType;
-  info: {
-    errorCode?: string | number;
-    errorMessage?: string;
-    showType?: ErrorShowType;
-    data: unknown;
-  };
 
-  constructor(payload: ResponseStructure) {
+  constructor(payload: ApiResult) {
     super(payload.errorMessage || '请求失败');
     this.name = 'BizError';
     this.errorCode = payload.errorCode;
     this.errorMessage = payload.errorMessage;
-    this.showType = payload.showType;
-    this.info = {
-      errorCode: payload.errorCode,
-      errorMessage: payload.errorMessage,
-      showType: payload.showType,
-      data: payload.data,
-    };
-  }
-}
-
-function showBizError(error: BizError) {
-  const { errorMessage, errorCode, showType } = error.info;
-  const text = errorMessage || '请求失败';
-  switch (showType) {
-    case ErrorShowType.SILENT:
-      break;
-    case ErrorShowType.WARN_MESSAGE:
-      feedbackApis?.message.warning(text);
-      break;
-    case ErrorShowType.ERROR_MESSAGE:
-      feedbackApis?.message.error(text);
-      break;
-    case ErrorShowType.NOTIFICATION:
-      feedbackApis?.notification.open({
-        title: errorCode ?? '提示',
-        description: text,
-      });
-      break;
-    case ErrorShowType.REDIRECT:
-      window.location.href = '/login';
-      break;
-    default:
-      feedbackApis?.message.error(text);
   }
 }
 
@@ -148,7 +111,7 @@ function showMessage(
   }
 }
 
-export interface RequestOptions {
+interface RequestOptions {
   method?: string;
   params?: Record<string, any>;
   data?: unknown;
@@ -162,7 +125,7 @@ export const http = axios.create({
   timeout: 60000,
 });
 
-function isEnvelope(value: unknown): value is ResponseStructure {
+function isEnvelope(value: unknown): value is ApiResult {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -176,6 +139,7 @@ function isEnvelope(value: unknown): value is ResponseStructure {
  * request<T>(url, { method, params, data, skipErrorHandler })
  * - 业务失败：{ success: false, errorCode, errorMessage } 抛出 BizError 并统一提示
  * - HTTP 401：广播 wtu:unauthorized 事件，由 AuthProvider 清理登录态
+ * - 403（HTTP 或业务 errorCode）：广播 wtu:forbidden 事件，由 AuthProvider 刷新权限
  */
 export async function request<T = unknown>(
   url: string,
@@ -203,12 +167,13 @@ export async function request<T = unknown>(
     if (isEnvelope(body) && body.success === false) {
       const error = new BizError(body);
       if (!skipErrorHandler) {
-        showBizError(error);
+        showMessage(error.errorMessage || '请求失败');
+      }
+      if (String(body.errorCode) === '403') {
+        dispatchForbidden();
       }
       throw error;
     }
-    // 请求成功说明会话有效，允许下次登录失效重新提示
-    unauthorizedNotified = false;
     return body as T;
   } catch (error) {
     if (error instanceof BizError) {
@@ -224,10 +189,17 @@ export async function request<T = unknown>(
         } else {
           notifyUnauthorized();
         }
+      } else if (response.status === 403) {
+        dispatchForbidden();
+        if (!skipErrorHandler) {
+          const serverMessage = (
+            response.data as Partial<ApiResult> | undefined
+          )?.errorMessage;
+          showMessage(serverMessage || getHttpStatusMessage(response.status));
+        }
       } else if (!skipErrorHandler) {
-        const serverMessage = (
-          response.data as Partial<ResponseStructure> | undefined
-        )?.errorMessage;
+        const serverMessage = (response.data as Partial<ApiResult> | undefined)
+          ?.errorMessage;
         showMessage(serverMessage || getHttpStatusMessage(response.status));
       }
     } else if (!skipErrorHandler) {
@@ -245,4 +217,31 @@ export async function request<T = unknown>(
   }
 }
 
-export default request;
+/**
+ * 以 multipart 表单直连上传（携带会话 Cookie），统一解析业务信封并校验成功。
+ * 供头像、文件、业务附件、OCR 识别等绕过 axios 的上传接口复用。
+ */
+export async function uploadFormData<T>(
+  url: string,
+  formData: FormData,
+  fallbackMessage = '上传失败',
+): Promise<ApiResult<T>> {
+  const res = await fetch(url, {
+    method: 'POST',
+    body: formData,
+    credentials: 'include',
+  });
+  checkAuthResponse(res);
+  let json: ApiResult<T>;
+  try {
+    json = (await res.json()) as ApiResult<T>;
+  } catch {
+    throw new Error(`${fallbackMessage}（HTTP ${res.status}）`);
+  }
+  if (!res.ok || !json.success) {
+    throw new Error(
+      json.errorMessage || `${fallbackMessage}（HTTP ${res.status}）`,
+    );
+  }
+  return json;
+}

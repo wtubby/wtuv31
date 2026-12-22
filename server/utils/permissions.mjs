@@ -5,8 +5,31 @@ export const MODULE_LABELS = new Map(
   MODULES.map((item) => [item.key, item.label]),
 );
 
-function isAdmin(user) {
+export function isAdmin(user) {
   return user?.role === 'admin';
+}
+
+/** 管理员 / 全局权限项 */
+export function fullPermission() {
+  return { canView: true, canEdit: true };
+}
+
+/** 把 user_permissions 行归一为 { canView, canEdit }（有编辑权限视为也可查看） */
+export function normalizeModulePermission(row) {
+  const canEdit = Boolean(row?.can_edit);
+  return {
+    canView: Boolean(row?.can_view) || canEdit,
+    canEdit,
+  };
+}
+
+/** 将 user_permissions 查询结果补齐为 13 个模块的权限数组（未配置视为无权限） */
+export function buildModulePermissions(rows = []) {
+  const map = new Map(rows.map((row) => [row.module_key, row]));
+  return MODULES.map((module) => ({
+    moduleKey: module.key,
+    ...normalizeModulePermission(map.get(module.key)),
+  }));
 }
 
 /** 统一返回 403 业务错误（HTTP 403 + 标准信封） */
@@ -25,18 +48,14 @@ export async function getModulePermissions(user, moduleKey) {
     return { canView: false, canEdit: false };
   }
   if (isAdmin(user)) {
-    return { canView: true, canEdit: true };
+    return fullPermission();
   }
   const row = await queryOne(
     `SELECT can_view, can_edit FROM user_permissions
      WHERE user_id = ? AND module_key = ? LIMIT 1`,
     [user.id, moduleKey],
   );
-  const canEdit = Boolean(row?.can_edit);
-  return {
-    canView: Boolean(row?.can_view) || canEdit,
-    canEdit,
-  };
+  return normalizeModulePermission(row);
 }
 
 /**
@@ -63,7 +82,7 @@ export function requireModulePermission(moduleKey, options = {}) {
           forbidden(res, '仅管理员可执行此操作');
           return;
         }
-        req.modulePermissions = { canView: true, canEdit: true };
+        req.modulePermissions = fullPermission();
         next();
         return;
       }

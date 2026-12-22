@@ -9,16 +9,14 @@ import {
   Button,
   Empty,
   Flex,
-  Modal,
   Popconfirm,
-  Select,
   Space,
   Table,
   Tag,
   Tooltip,
   Typography,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FileItem, FilesMeta, HostScope } from '@/api/files';
 import {
   deleteFile,
@@ -29,6 +27,13 @@ import {
   updateFile,
 } from '@/api/files';
 import FilePreviewModal from '@/components/FilePreviewModal';
+import { useFilePreview } from '@/components/FilePreviewModal/useFilePreview';
+import FileTagEditModal from '@/components/FileTagEditModal';
+import {
+  extOfFile,
+  formatFileSize,
+  IMAGE_PREVIEW_EXTENSIONS,
+} from '@/utils/file';
 
 export interface ContractFilesPanelProps {
   mainContractId: number;
@@ -41,25 +46,6 @@ export interface ContractFilesPanelProps {
   refreshToken?: number;
   /** 上传、编辑或删除成功后回调（供外层刷新合同摘要计数） */
   onChanged?: () => void;
-}
-
-const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
-
-function formatFileSize(size: number | string): string {
-  const value = Number(size);
-  if (!Number.isFinite(value) || value < 0) return '-';
-  if (value >= 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  return `${(value / 1024).toFixed(1)} KB`;
-}
-
-function extOf(record: FileItem): string {
-  const ext = (record.file_type || '').toLowerCase().trim();
-  if (ext) return ext.replace(/^\./, '');
-  const name = record.orig_filename || '';
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
 const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
@@ -82,26 +68,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   const [editTag, setEditTag] = useState<string | undefined>(undefined);
   const [editSaving, setEditSaving] = useState(false);
 
-  const [preview, setPreview] = useState<{
-    kind: 'pdf' | 'image';
-    url: string;
-    name: string;
-  } | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
-
-  const revokePreviewUrl = useCallback(() => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
-  }, []);
-
-  const closePreview = useCallback(() => {
-    setPreview(null);
-    revokePreviewUrl();
-  }, [revokePreviewUrl]);
-
-  useEffect(() => () => revokePreviewUrl(), [revokePreviewUrl]);
+  const { preview, openPreview, closePreview } = useFilePreview();
 
   // 加载资料类型/文件模块字典
   useEffect(() => {
@@ -174,8 +141,8 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
   };
 
   const handlePreview = async (record: FileItem) => {
-    const ext = extOf(record);
-    const isImage = IMAGE_EXTENSIONS.has(ext);
+    const ext = extOfFile(record);
+    const isImage = IMAGE_PREVIEW_EXTENSIONS.has(ext);
     const isPdf = ext === 'pdf';
     if (!isImage && !isPdf) {
       message.warning('仅支持图片和 PDF 在线预览，请下载后查看');
@@ -183,14 +150,7 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
     }
     try {
       const blob = await fetchPreviewBlob(record.id);
-      revokePreviewUrl();
-      const url = URL.createObjectURL(blob);
-      previewUrlRef.current = url;
-      setPreview({
-        kind: isPdf ? 'pdf' : 'image',
-        url,
-        name: record.orig_filename,
-      });
+      openPreview(blob, record.orig_filename, isPdf ? 'pdf' : 'image');
     } catch (error) {
       message.error(error instanceof Error ? error.message : '预览失败');
     }
@@ -344,30 +304,17 @@ const ContractFilesPanel: React.FC<ContractFilesPanelProps> = ({
 
       <FilePreviewModal preview={preview} onClose={closePreview} />
 
-      <Modal
+      <FileTagEditModal
         title="编辑资料信息"
         open={editOpen}
-        okText="保存"
-        cancelText="取消"
-        confirmLoading={editSaving}
+        fileName={editing?.orig_filename ?? '-'}
+        tag={editTag}
+        tagOptions={tagOptions}
+        saving={editSaving}
+        onTagChange={setEditTag}
         onOk={handleSaveEdit}
         onCancel={() => setEditOpen(false)}
-        destroyOnHidden
-        mask={{ closable: false }}
-      >
-        <Flex vertical gap="small">
-          <Typography.Text type="secondary">文件名</Typography.Text>
-          <Typography.Text>{editing?.orig_filename ?? '-'}</Typography.Text>
-          <Typography.Text type="secondary">资料类型</Typography.Text>
-          <Select
-            allowClear
-            placeholder="选择资料类型"
-            value={editTag}
-            onChange={(value) => setEditTag(value)}
-            options={tagOptions}
-          />
-        </Flex>
-      </Modal>
+      />
     </Flex>
   );
 };

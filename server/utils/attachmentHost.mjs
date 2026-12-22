@@ -1,18 +1,6 @@
 import { query } from '../db.mjs';
+import { bizError } from './http.mjs';
 import { getModulePermissions, MODULE_LABELS } from './permissions.mjs';
-
-/** 业务错误（与 files.mjs 的 bizError 结构保持一致） */
-export function attachmentError(
-  errorMessage,
-  errorCode = '400',
-  httpStatus = 200,
-) {
-  const error = new Error(errorMessage);
-  error.isBiz = true;
-  error.errorCode = errorCode;
-  error.httpStatus = httpStatus;
-  return error;
-}
 
 /**
  * 业务单据附件配置：biz 与 CRUD moduleKey 一致，
@@ -91,7 +79,7 @@ export async function resolveAttachmentHost(
 ) {
   const config = RECORD_BIZ_CONFIG[biz];
   if (!config) {
-    throw attachmentError(`未知的业务类型：${biz}`);
+    throw bizError(`未知的业务类型：${biz}`);
   }
   const rows = record
     ? [record]
@@ -102,7 +90,7 @@ export async function resolveAttachmentHost(
       );
   const row = rows[0];
   if (!row) {
-    throw attachmentError(`${config.label}不存在或已被删除`, '404', 404);
+    throw bizError(`${config.label}不存在或已被删除`, '404', 404);
   }
 
   let mainContractId = null;
@@ -157,12 +145,12 @@ export async function resolveAttachmentHost(
       [subContractId],
     );
     const sub = subRows[0];
-    if (!sub) throw attachmentError('关联分包合同不存在');
+    if (!sub) throw bizError('关联分包合同不存在');
     if (
       mainContractId !== null &&
       Number(sub.main_contract_id) !== mainContractId
     ) {
-      throw attachmentError('分包合同不属于所选总包合同');
+      throw bizError('分包合同不属于所选总包合同');
     }
     if (mainContractId === null) {
       mainContractId = Number(sub.main_contract_id);
@@ -170,7 +158,7 @@ export async function resolveAttachmentHost(
   }
 
   if (mainContractId === null) {
-    throw attachmentError(`${config.label}未关联合同，无法关联附件`);
+    throw bizError(`${config.label}未关联合同，无法关联附件`);
   }
   const mainRows = await execRows(
     executor,
@@ -178,7 +166,7 @@ export async function resolveAttachmentHost(
     [mainContractId],
   );
   const main = mainRows[0];
-  if (!main) throw attachmentError('关联总包合同不存在');
+  if (!main) throw bizError('关联总包合同不存在');
 
   if (subContractId !== null) {
     const subRows = await execRows(
@@ -188,7 +176,7 @@ export async function resolveAttachmentHost(
     );
     const sub = subRows[0];
     if (!sub || Number(sub.org_id) !== Number(main.org_id)) {
-      throw attachmentError('关联分包合同不属于该总包合同');
+      throw bizError('关联分包合同不属于该总包合同');
     }
   }
 
@@ -208,13 +196,13 @@ export async function resolveAttachmentHost(
 export async function assertBizPermission(user, biz, action) {
   const config = RECORD_BIZ_CONFIG[biz];
   if (!config) {
-    throw attachmentError(`未知的业务类型：${biz}`);
+    throw bizError(`未知的业务类型：${biz}`);
   }
   const perms = await getModulePermissions(user, config.moduleKey);
   const allowed = action === 'view' ? perms.canView : perms.canEdit;
   if (!allowed) {
     const label = MODULE_LABELS.get(config.moduleKey) || config.moduleKey;
-    throw attachmentError(
+    throw bizError(
       `没有「${label}」的${action === 'view' ? '查看' : '编辑'}权限`,
       '403',
       403,

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedbackApis } from './request';
 import {
   BizError,
-  ErrorShowType,
+  checkAuthResponse,
   http,
   request,
   resetUnauthorizedNotice,
@@ -20,14 +20,14 @@ const message = {
   destroy: vi.fn(),
 };
 
-const notification = {
-  open: vi.fn(),
-  success: vi.fn(),
-  info: vi.fn(),
-  warning: vi.fn(),
-  error: vi.fn(),
-  destroy: vi.fn(),
-};
+function makeAxiosError(response?: { status: number; data?: unknown }) {
+  return Object.assign(new Error('Request failed'), {
+    isAxiosError: true,
+    ...(response ? { response } : {}),
+    config: {},
+    toJSON: () => ({}),
+  });
+}
 
 describe('api/request', () => {
   let requestSpy: ReturnType<typeof vi.spyOn>;
@@ -36,10 +36,7 @@ describe('api/request', () => {
     vi.clearAllMocks();
     resetUnauthorizedNotice();
     window.history.pushState({}, '', '/');
-    setFeedbackApis({
-      message,
-      notification,
-    } as unknown as FeedbackApis);
+    setFeedbackApis({ message } as unknown as FeedbackApis);
     requestSpy = vi.spyOn(http, 'request');
   });
 
@@ -105,34 +102,30 @@ describe('api/request', () => {
     expect(message.error).not.toHaveBeenCalled();
   });
 
-  it('showType=NOTIFICATION 时使用 notification.open 展示', async () => {
+  it('业务失败且 errorCode=403 时广播 wtu:forbidden 事件', async () => {
+    const forbiddenSpy = vi.fn();
+    window.addEventListener('wtu:forbidden', forbiddenSpy);
     requestSpy.mockResolvedValue({
       data: {
         success: false,
         data: null,
-        errorCode: '500',
-        errorMessage: '服务异常',
-        showType: ErrorShowType.NOTIFICATION,
+        errorCode: '403',
+        errorMessage: '没有「文件管理」的查看权限',
       },
     } as never);
 
-    await expect(request('/api/main')).rejects.toBeInstanceOf(BizError);
-    expect(notification.open).toHaveBeenCalledWith({
-      title: '500',
-      description: '服务异常',
-    });
+    await expect(request('/api/ocr/invoice')).rejects.toBeInstanceOf(BizError);
+    expect(forbiddenSpy).toHaveBeenCalledTimes(1);
+    expect(message.error).toHaveBeenCalledWith('没有「文件管理」的查看权限');
+
+    window.removeEventListener('wtu:forbidden', forbiddenSpy);
   });
 
   it('HTTP 401 广播 wtu:unauthorized 并提示重新登录', async () => {
     const unauthorizedSpy = vi.fn();
     window.addEventListener('wtu:unauthorized', unauthorizedSpy);
 
-    const axiosError = Object.assign(new Error('Unauthorized'), {
-      isAxiosError: true,
-      response: { status: 401, data: {} },
-      config: {},
-      toJSON: () => ({}),
-    });
+    const axiosError = makeAxiosError({ status: 401, data: {} });
     expect(axios.isAxiosError(axiosError)).toBe(true);
     requestSpy.mockRejectedValue(axiosError);
 
@@ -146,20 +139,20 @@ describe('api/request', () => {
     window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
   });
 
-  it('并发多个 401 只提示一次登录失效', async () => {
-    const axiosError = Object.assign(new Error('Unauthorized'), {
-      isAxiosError: true,
-      response: { status: 401, data: {} },
-      config: {},
-      toJSON: () => ({}),
-    });
+  it('并发多个 401 只广播一次事件且只提示一次登录失效', async () => {
+    const unauthorizedSpy = vi.fn();
+    window.addEventListener('wtu:unauthorized', unauthorizedSpy);
+    const axiosError = makeAxiosError({ status: 401, data: {} });
     requestSpy.mockRejectedValue(axiosError);
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
     await expect(request('/api/sub')).rejects.toBe(axiosError);
     await expect(request('/api/pay')).rejects.toBe(axiosError);
 
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
     expect(message.error).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
   });
 
   it('已在登录页时 401 不弹提示但仍广播事件', async () => {
@@ -167,12 +160,7 @@ describe('api/request', () => {
     const unauthorizedSpy = vi.fn();
     window.addEventListener('wtu:unauthorized', unauthorizedSpy);
 
-    const axiosError = Object.assign(new Error('Unauthorized'), {
-      isAxiosError: true,
-      response: { status: 401, data: {} },
-      config: {},
-      toJSON: () => ({}),
-    });
+    const axiosError = makeAxiosError({ status: 401, data: {} });
     requestSpy.mockRejectedValue(axiosError);
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
@@ -182,13 +170,8 @@ describe('api/request', () => {
     window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
   });
 
-  it('请求成功后重新允许提示登录失效', async () => {
-    const axiosError = Object.assign(new Error('Unauthorized'), {
-      isAxiosError: true,
-      response: { status: 401, data: {} },
-      config: {},
-      toJSON: () => ({}),
-    });
+  it('普通请求成功不复位提示标记，显式重置后才会再次提示', async () => {
+    const axiosError = makeAxiosError({ status: 401, data: {} });
     requestSpy.mockRejectedValueOnce(axiosError);
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
@@ -201,15 +184,49 @@ describe('api/request', () => {
 
     requestSpy.mockRejectedValueOnce(axiosError);
     await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(message.error).toHaveBeenCalledTimes(1);
+
+    resetUnauthorizedNotice();
+    requestSpy.mockRejectedValueOnce(axiosError);
+    await expect(request('/api/main')).rejects.toBe(axiosError);
     expect(message.error).toHaveBeenCalledTimes(2);
   });
 
+  it('HTTP 403 广播 wtu:forbidden 并提示无权限', async () => {
+    const forbiddenSpy = vi.fn();
+    window.addEventListener('wtu:forbidden', forbiddenSpy);
+    const axiosError = makeAxiosError({ status: 403, data: {} });
+    requestSpy.mockRejectedValue(axiosError);
+
+    await expect(request('/api/main')).rejects.toBe(axiosError);
+    expect(forbiddenSpy).toHaveBeenCalledTimes(1);
+    expect(message.error).toHaveBeenCalledWith('当前账号没有执行此操作的权限');
+
+    window.removeEventListener('wtu:forbidden', forbiddenSpy);
+  });
+
+  it('checkAuthResponse 统一处理直连 fetch 的 401/403', () => {
+    const unauthorizedSpy = vi.fn();
+    const forbiddenSpy = vi.fn();
+    window.addEventListener('wtu:unauthorized', unauthorizedSpy);
+    window.addEventListener('wtu:forbidden', forbiddenSpy);
+
+    checkAuthResponse({ status: 401 } as Response);
+    checkAuthResponse({ status: 403 } as Response);
+    checkAuthResponse({ status: 200 } as Response);
+
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
+    expect(forbiddenSpy).toHaveBeenCalledTimes(1);
+    expect(message.error).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener('wtu:unauthorized', unauthorizedSpy);
+    window.removeEventListener('wtu:forbidden', forbiddenSpy);
+  });
+
   it('HTTP 500 优先提示服务端 errorMessage', async () => {
-    const axiosError = Object.assign(new Error('Server Error'), {
-      isAxiosError: true,
-      response: { status: 500, data: { errorMessage: '数据库连接失败' } },
-      config: {},
-      toJSON: () => ({}),
+    const axiosError = makeAxiosError({
+      status: 500,
+      data: { errorMessage: '数据库连接失败' },
     });
     requestSpy.mockRejectedValue(axiosError);
 
@@ -218,12 +235,7 @@ describe('api/request', () => {
   });
 
   it('HTTP 409 无服务端文案时提示刷新后重试', async () => {
-    const axiosError = Object.assign(new Error('Conflict'), {
-      isAxiosError: true,
-      response: { status: 409, data: {} },
-      config: {},
-      toJSON: () => ({}),
-    });
+    const axiosError = makeAxiosError({ status: 409, data: {} });
     requestSpy.mockRejectedValue(axiosError);
 
     await expect(request('/api/main/1', { method: 'PUT' })).rejects.toBe(
@@ -235,12 +247,7 @@ describe('api/request', () => {
   });
 
   it('网络无响应时显示中文连接失败提示', async () => {
-    const axiosError = Object.assign(new Error('Network Error'), {
-      isAxiosError: true,
-      request: {},
-      config: {},
-      toJSON: () => ({}),
-    });
+    const axiosError = Object.assign(makeAxiosError(), { request: {} });
     requestSpy.mockRejectedValue(axiosError);
 
     await expect(request('/api/main')).rejects.toBe(axiosError);
@@ -250,12 +257,9 @@ describe('api/request', () => {
   });
 
   it('请求超时时显示中文超时提示', async () => {
-    const axiosError = Object.assign(new Error('timeout'), {
-      isAxiosError: true,
+    const axiosError = Object.assign(makeAxiosError(), {
       code: 'ECONNABORTED',
       request: {},
-      config: {},
-      toJSON: () => ({}),
     });
     requestSpy.mockRejectedValue(axiosError);
 

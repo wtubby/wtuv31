@@ -9,6 +9,11 @@ import {
   logFieldValueText,
   logModuleLabel,
 } from '@/constants/logFields';
+import {
+  formatChanges,
+  isDiffEntry,
+  isNestedPermissionEntry,
+} from '@/utils/logChanges';
 
 export interface OperationLogRow {
   id: number;
@@ -29,32 +34,6 @@ interface LogChangeRow {
 interface ParsedLogChanges {
   isDiff: boolean;
   rows: LogChangeRow[];
-}
-
-function isDiffEntry(
-  value: unknown,
-): value is { from?: unknown; to?: unknown } {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    (Object.hasOwn(value as object, 'from') ||
-      Object.hasOwn(value as object, 'to'))
-  );
-}
-
-function isNestedPermissionEntry(key: string, value: unknown): boolean {
-  if (
-    key !== 'permissions' ||
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value)
-  ) {
-    return false;
-  }
-  return Object.values(value as Record<string, unknown>).some((item) =>
-    isDiffEntry(item),
-  );
 }
 
 /** 解析 op_logs.changes：更新是 {字段:{from,to}}，新建/删除是扁平字段快照 */
@@ -112,20 +91,6 @@ function parseLogChanges(
     });
   }
   return { isDiff, rows };
-}
-
-function formatChanges(changes: unknown): string {
-  if (changes === null || changes === undefined || changes === '') {
-    return '-';
-  }
-  if (typeof changes === 'string') {
-    try {
-      return JSON.stringify(JSON.parse(changes), null, 2);
-    } catch {
-      return changes;
-    }
-  }
-  return JSON.stringify(changes, null, 2);
 }
 
 /** 操作日志变更内容：更新按字段对比展示，新建/删除按快照展示 */

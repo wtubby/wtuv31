@@ -15,7 +15,7 @@ export interface SettingItem {
   [key: string]: unknown;
 }
 
-export interface SettingQueryParams {
+interface SettingQueryParams {
   current?: number;
   pageSize?: number;
   keyword?: string;
@@ -43,7 +43,7 @@ export async function updateSetting(
   });
 }
 
-export interface PublicSettings {
+interface PublicSettings {
   system_name: string | null;
   system_logo: string | null;
 }

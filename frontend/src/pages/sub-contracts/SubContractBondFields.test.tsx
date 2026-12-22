@@ -145,4 +145,128 @@ describe('SubContractBondFields 编辑态回填', () => {
     expect(result.deleted).toBe(0);
     expect(deleteBond).not.toHaveBeenCalled();
   });
+
+  it('非待登记担保应锁定开关与金额并展示提示', async () => {
+    vi.mocked(listBondsBySubContract).mockResolvedValueOnce([
+      {
+        id: 11,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'in_force',
+        plan_amt: '8888.00',
+        plan_form: 'letter',
+        version: 2,
+      },
+    ]);
+    render(
+      <ConfigProvider>
+        <AntdApp>
+          <Harness />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain(
+        '已登记/流转中，请前往担保管理操作',
+      );
+    });
+
+    const enabledSwitch = document.querySelector(
+      'button[id="bond_performance_enabled"]',
+    ) as HTMLButtonElement | null;
+    expect(enabledSwitch?.disabled).toBe(true);
+    const amountInput = document.querySelector(
+      'input[id="bond_performance_plan_amt"]',
+    ) as HTMLInputElement | null;
+    expect(amountInput?.disabled).toBe(true);
+    await waitFor(() => {
+      expect(amountInput?.value).toBe('8888.00');
+    });
+  }, 15000);
+
+  it('同类型存在多条担保记录时应提示并锁定该项', async () => {
+    vi.mocked(listBondsBySubContract).mockResolvedValueOnce([
+      {
+        id: 10,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'pending',
+        plan_amt: '100.00',
+        plan_form: 'any',
+        version: 0,
+      },
+      {
+        id: 12,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'pending',
+        plan_amt: '200.00',
+        plan_form: 'any',
+        version: 0,
+      },
+    ]);
+    render(
+      <ConfigProvider>
+        <AntdApp>
+          <Harness />
+        </AntdApp>
+      </ConfigProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain(
+        '该类型存在多条担保记录，请前往担保管理处理',
+      );
+    });
+
+    const enabledSwitch = document.querySelector(
+      'button[id="bond_performance_enabled"]',
+    ) as HTMLButtonElement | null;
+    expect(enabledSwitch?.disabled).toBe(true);
+    const amountInput = document.querySelector(
+      'input[id="bond_performance_plan_amt"]',
+    ) as HTMLInputElement | null;
+    expect(amountInput?.disabled).toBe(true);
+  }, 15000);
+
+  it('同类型存在多条记录时同步不删除也不更新任何一条', async () => {
+    vi.mocked(listBondsBySubContract).mockResolvedValueOnce([
+      {
+        id: 10,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'pending',
+        plan_amt: '100.00',
+        plan_form: 'any',
+        version: 0,
+      },
+      {
+        id: 12,
+        org_id: 1,
+        sub_contract_id: 5,
+        type: 'performance',
+        status: 'pending',
+        plan_amt: '200.00',
+        plan_form: 'any',
+        version: 0,
+      },
+    ]);
+
+    const result = await syncSubContractBonds(5, 1, {
+      bond_performance_enabled: true,
+      bond_performance_plan_amt: 999,
+      bond_performance_plan_form: 'letter',
+    });
+
+    expect(result.protected).toBe(1);
+    expect(result.updated).toBe(0);
+    expect(result.deleted).toBe(0);
+    expect(updateBond).not.toHaveBeenCalled();
+    expect(deleteBond).not.toHaveBeenCalled();
+  });
 });

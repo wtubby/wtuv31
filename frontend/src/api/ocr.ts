@@ -1,6 +1,6 @@
-import { notifyUnauthorized, request } from './request';
+import { type ApiResult, request, uploadFormData } from './request';
 
-export interface OcrInvoiceResult {
+interface OcrInvoiceResult {
   inv_no: string | null;
   inv_date: string | null;
   inv_amt: number | null;
@@ -10,16 +10,9 @@ export interface OcrInvoiceResult {
   remarks: string | null;
 }
 
-interface OcrApiResponse<T> {
-  success: boolean;
-  data: T;
-  errorCode?: string;
-  errorMessage?: string;
-}
-
 /** OCR 开关 GET /api/ocr/status（仅返回是否启用） */
 export async function queryOcrStatus() {
-  return request<OcrApiResponse<{ enabled: boolean }>>('/api/ocr/status', {
+  return request<ApiResult<{ enabled: boolean }>>('/api/ocr/status', {
     method: 'GET',
     skipErrorHandler: true,
   });
@@ -33,22 +26,10 @@ export async function recognizeInvoiceOcr(
   const formData = new FormData();
   formData.append('file', file, file.name);
   formData.append('biz', biz);
-  const res = await fetch('/api/ocr/invoice', {
-    method: 'POST',
-    body: formData,
-    credentials: 'include',
-  });
-  if (res.status === 401) {
-    notifyUnauthorized();
-  }
-  let json: OcrApiResponse<OcrInvoiceResult>;
-  try {
-    json = (await res.json()) as OcrApiResponse<OcrInvoiceResult>;
-  } catch {
-    throw new Error(`发票识别失败（HTTP ${res.status}）`);
-  }
-  if (!res.ok || !json.success) {
-    throw new Error(json.errorMessage || `发票识别失败（HTTP ${res.status}）`);
-  }
+  const json = await uploadFormData<OcrInvoiceResult>(
+    '/api/ocr/invoice',
+    formData,
+    '发票识别失败',
+  );
   return json.data;
 }

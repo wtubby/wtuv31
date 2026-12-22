@@ -1,152 +1,43 @@
-import { Router } from 'express';
-import { query, queryOne } from '../db.mjs';
-import { requireAuth } from '../middleware/auth.mjs';
 import {
+  mainContractCardSql,
   mainInvoicedAmtSql,
-  mainStatusSql,
+  subContractCardSql,
   subInvoicedAmtSql,
-  subStatusSql,
 } from '../utils/contractSql.mjs';
-import { fail, parseId } from '../utils/http.mjs';
-import {
-  forbidden,
-  isOrgInScope,
-  requireModulePermission,
-} from '../utils/permissions.mjs';
+import { createRecordDetailRouter } from '../utils/detailRouter.mjs';
 
-/** 总包合同状态自动计算（与业务模块列表口径一致，定义见 contractSql.mjs） */
-const MAIN_STATUS_EXPR = mainStatusSql('mc');
-
-/** 分包合同状态自动计算（与业务模块列表口径一致） */
-const SUB_STATUS_EXPR = subStatusSql('sc', 'mc');
-
-const OUT_CONFIG = {
+export const outInvoiceDetailRouter = createRecordDetailRouter({
   moduleKey: 'out',
+  entityLabel: '发票',
   table: 'invoice_out',
-  invoiceAlias: 'io',
-  invoiceSql: `SELECT io.*, mc.contract_name AS main_contract_name, o.name AS org_name
+  recordSql: `SELECT io.*, mc.contract_name AS main_contract_name, o.name AS org_name
     FROM invoice_out io
     LEFT JOIN main_contracts mc ON mc.id = io.main_contract_id
-    LEFT JOIN orgs o ON o.id = io.org_id`,
-  contractSql: `SELECT mc.id, mc.contract_name, mc.org_id, mc.client_id,
-      mc.contract_amt, mc.settle_amt, mc.settle_date,
-      COALESCE(mc.client_name, c.name) AS client_name,
-      COALESCE(mc.org_name, o.name) AS org_name,
-      ${mainInvoicedAmtSql('mc')} AS total_invoiced,
-      (${MAIN_STATUS_EXPR}) AS status
-    FROM main_contracts mc
-    LEFT JOIN orgs o ON o.id = mc.org_id
-    LEFT JOIN company c ON c.id = mc.client_id
-    WHERE mc.id = ? LIMIT 1`,
-  contractOf: (row) => row.main_contract_id,
-};
+    LEFT JOIN orgs o ON o.id = io.org_id
+    WHERE io.id = ? LIMIT 1`,
+  lookups: [
+    {
+      key: 'contract',
+      sql: mainContractCardSql(mainInvoicedAmtSql('mc'), 'total_invoiced'),
+      idOf: (row) => row.main_contract_id,
+    },
+  ],
+});
 
-const IN_CONFIG = {
+export const inInvoiceDetailRouter = createRecordDetailRouter({
   moduleKey: 'in',
+  entityLabel: '发票',
   table: 'invoice_in',
-  invoiceAlias: 'ii',
-  invoiceSql: `SELECT ii.*, sc.contract_name AS sub_contract_name, o.name AS org_name
+  recordSql: `SELECT ii.*, sc.contract_name AS sub_contract_name, o.name AS org_name
     FROM invoice_in ii
     LEFT JOIN sub_contracts sc ON sc.id = ii.sub_contract_id
-    LEFT JOIN orgs o ON o.id = ii.org_id`,
-  contractSql: `SELECT sc.id, sc.contract_name, sc.org_id, sc.vendor_id, sc.main_contract_id,
-      sc.contract_amt, sc.settle_amt, sc.settle_date,
-      COALESCE(sc.vendor_name, c.name) AS vendor_name,
-      COALESCE(sc.org_name, o.name) AS org_name,
-      ${subInvoicedAmtSql('sc')} AS total_invoiced,
-      (${SUB_STATUS_EXPR}) AS status
-    FROM sub_contracts sc
-    LEFT JOIN main_contracts mc ON mc.id = sc.main_contract_id
-    LEFT JOIN orgs o ON o.id = sc.org_id
-    LEFT JOIN company c ON c.id = sc.vendor_id
-    WHERE sc.id = ? LIMIT 1`,
-  contractOf: (row) => row.sub_contract_id,
-};
-
-/**
- * 发票详情聚合路由工厂（进项 / 销项共用）：
- * - GET /:id/detail 返回发票记录 + 所属合同信息（金额、状态、累计开票等）
- * - GET /:id/logs 返回该发票的操作日志
- */
-function createInvoiceDetailRouter(config) {
-  const router = Router();
-  const {
-    moduleKey,
-    table,
-    invoiceAlias,
-    invoiceSql,
-    contractSql,
-    contractOf,
-  } = config;
-  const guard = [requireAuth, requireModulePermission(moduleKey)];
-
-  router.get('/:id/detail', ...guard, async (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) {
-      fail(res, '发票ID不合法');
-      return;
-    }
-    try {
-      const row = await queryOne(
-        `${invoiceSql} WHERE ${invoiceAlias}.id = ? LIMIT 1`,
-        [id],
-      );
-      if (!row) {
-        fail(res, '发票不存在', '404', 404);
-        return;
-      }
-      if (!isOrgInScope(req.currentUser, row.org_id)) {
-        forbidden(res, '无权访问该发票数据');
-        return;
-      }
-      const contractId = contractOf(row);
-      const contract = contractId
-        ? await queryOne(contractSql, [contractId])
-        : null;
-      res.send({ success: true, data: { ...row, contract: contract ?? null } });
-    } catch (error) {
-      console.error(`[${moduleKey}-detail] detail ${id} failed:`, error);
-      fail(res, '获取发票详情失败', '500');
-    }
-  });
-
-  router.get('/:id/logs', ...guard, async (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) {
-      fail(res, '发票ID不合法');
-      return;
-    }
-    try {
-      const invoice = await queryOne(
-        `SELECT id, org_id FROM ${table} WHERE id = ? LIMIT 1`,
-        [id],
-      );
-      if (!invoice) {
-        fail(res, '发票不存在', '404', 404);
-        return;
-      }
-      if (!isOrgInScope(req.currentUser, invoice.org_id)) {
-        forbidden(res, '无权访问该发票数据');
-        return;
-      }
-      const rows = await query(
-        `SELECT l.id, l.org_id, l.module, l.record_id, l.record_label, l.action,
-                l.operator_id, l.operator_name, l.changes, l.created_at
-         FROM op_logs l
-         WHERE l.module = ? AND l.record_id = ?
-         ORDER BY l.id DESC
-         LIMIT 200`,
-        [moduleKey, id],
-      );
-      res.send({ success: true, data: rows });
-    } catch (error) {
-      console.error(`[${moduleKey}-detail] logs ${id} failed:`, error);
-      fail(res, '获取操作日志失败', '500');
-    }
-  });
-
-  return router;
-}
-
-export const outInvoiceDetailRouter = createInvoiceDetailRouter(OUT_CONFIG);
-export const inInvoiceDetailRouter = createInvoiceDetailRouter(IN_CONFIG);
+    LEFT JOIN orgs o ON o.id = ii.org_id
+    WHERE ii.id = ? LIMIT 1`,
+  lookups: [
+    {
+      key: 'contract',
+      sql: subContractCardSql(subInvoicedAmtSql('sc'), 'total_invoiced'),
+      idOf: (row) => row.sub_contract_id,
+    },
+  ],
+});

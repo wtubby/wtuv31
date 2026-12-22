@@ -16,9 +16,7 @@ import {
   Button,
   Empty,
   Flex,
-  Modal,
   Popconfirm,
-  Select,
   Space,
   Spin,
   Table,
@@ -52,11 +50,18 @@ import {
 } from '@/api/recordFiles';
 import { request } from '@/api/request';
 import FilePreviewModal from '@/components/FilePreviewModal';
+import { useFilePreview } from '@/components/FilePreviewModal/useFilePreview';
+import FileTagEditModal from '@/components/FileTagEditModal';
+import {
+  extOfName,
+  formatFileSize,
+  IMAGE_PREVIEW_EXTENSIONS,
+  PDF_PREVIEW_EXTENSIONS,
+} from '@/utils/file';
 
 const { Dragger } = Upload;
 
-const PREVIEW_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp']);
-const PREVIEW_PDF_EXTENSIONS = new Set(['pdf']);
+const PREVIEW_IMAGE_EXTENSIONS = new Set([...IMAGE_PREVIEW_EXTENSIONS, 'bmp']);
 const OCR_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'bmp', 'pdf', 'ofd']);
 
 /** OCR 双方字段中文名：识别覆盖已有值（合同带出 / 手工填写）不一致时提示 */
@@ -68,17 +73,6 @@ const OCR_PARTY_LABELS: Record<string, string> = {
 function toText(value: unknown): string {
   if (value === undefined || value === null) return '';
   return String(value).trim();
-}
-
-function extOfName(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
-}
-
-function formatFileSize(size: number): string {
-  if (!Number.isFinite(size) || size < 0) return '-';
-  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
-  return `${(size / 1024).toFixed(1)} KB`;
 }
 
 interface PendingFileItem {
@@ -130,6 +124,8 @@ export interface RecordFilesFieldProps {
   layout?: 'table' | 'cards';
   /** OCR 回填成功后回调，参数为实际写入的字段名（供表单联动区分 OCR 来源） */
   onOcrApplied?: (fields: string[]) => void;
+  /** 附件新增/删除成功后回调（供外层刷新列表附件数等摘要信息） */
+  onChanged?: () => void;
 }
 
 /**
@@ -150,6 +146,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       dragUpload = false,
       layout = 'table',
       onOcrApplied,
+      onChanged,
     }: RecordFilesFieldProps,
     ref: ForwardedRef<RecordFilesFieldApi>,
   ) => {
@@ -171,13 +168,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
     const uploadCountRef = useRef(0);
     const [ocrEnabled, setOcrEnabled] = useState(false);
     const [ocrRunning, setOcrRunning] = useState(false);
-
-    const [preview, setPreview] = useState<{
-      kind: 'pdf' | 'image';
-      url: string;
-      name: string;
-    } | null>(null);
-    const previewUrlRef = useRef<string | null>(null);
+    const { preview, openPreview, closePreview } = useFilePreview();
 
     const [editOpen, setEditOpen] = useState(false);
     const [editing, setEditing] = useState<RecordFileItem | null>(null);
@@ -187,20 +178,6 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
     useEffect(() => {
       pendingRef.current = pending;
     }, [pending]);
-
-    const revokePreviewUrl = useCallback(() => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
-    }, []);
-
-    const closePreview = useCallback(() => {
-      setPreview(null);
-      revokePreviewUrl();
-    }, [revokePreviewUrl]);
-
-    useEffect(() => () => revokePreviewUrl(), [revokePreviewUrl]);
 
     // 上传设置 / 资料类型字典 / OCR 开关
     useEffect(() => {
@@ -322,6 +299,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
         options.onSuccess?.({});
         message.success(`「${file.name}」上传成功`);
         await loadList();
+        onChanged?.();
       } catch (error) {
         const err = error instanceof Error ? error : new Error('上传失败');
         options.onError?.(err);
@@ -358,6 +336,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
             if (recordId && !deferUpload) {
               await uploadRecordFile(biz, recordId, file);
               await loadList();
+              onChanged?.();
             } else {
               addPending(file);
             }
@@ -425,32 +404,22 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
       }
     };
 
-    const openPreviewBlob = (blob: Blob, name: string, ext: string) => {
-      revokePreviewUrl();
-      const url = URL.createObjectURL(blob);
-      previewUrlRef.current = url;
-      setPreview({
-        kind: PREVIEW_PDF_EXTENSIONS.has(ext) ? 'pdf' : 'image',
-        url,
-        name,
-      });
-    };
-
     const handlePreview = async (row: DisplayRowItem) => {
       const ext = extOfName(row.name);
       const supported =
-        PREVIEW_IMAGE_EXTENSIONS.has(ext) || PREVIEW_PDF_EXTENSIONS.has(ext);
+        PREVIEW_IMAGE_EXTENSIONS.has(ext) || PDF_PREVIEW_EXTENSIONS.has(ext);
       if (!supported) {
         message.warning('仅支持图片和 PDF 在线预览，请下载后查看');
         return;
       }
+      const kind = PDF_PREVIEW_EXTENSIONS.has(ext) ? 'pdf' : 'image';
       if (row.kind === 'pending') {
-        openPreviewBlob(row.pending.file, row.name, ext);
+        openPreview(row.pending.file, row.name, kind);
         return;
       }
       try {
         const blob = await fetchRecordFilePreview(row.saved.id);
-        openPreviewBlob(blob, row.name, ext);
+        openPreview(blob, row.name, kind);
       } catch (error) {
         message.error(error instanceof Error ? error.message : '预览失败');
       }
@@ -497,6 +466,7 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
         await deleteRecordFile(record.id, record.version);
         message.success('已删除');
         await loadList();
+        onChanged?.();
       } catch {
         // 错误提示由 request errorHandler 统一处理
       }
@@ -521,10 +491,13 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
               failed += 1;
             }
           }
+          if (uploaded > 0) {
+            onChanged?.();
+          }
           return { uploaded, failed };
         },
       }),
-      [biz],
+      [biz, onChanged],
     );
 
     const displayRows = useMemo<DisplayRowItem[]>(
@@ -895,30 +868,17 @@ const RecordFilesField = forwardRef<RecordFilesFieldApi, RecordFilesFieldProps>(
 
         <FilePreviewModal preview={preview} onClose={closePreview} />
 
-        <Modal
+        <FileTagEditModal
           title="编辑附件信息"
           open={editOpen}
-          okText="保存"
-          cancelText="取消"
-          confirmLoading={editSaving}
+          fileName={editing?.orig_filename ?? '-'}
+          tag={editTag}
+          tagOptions={tagOptions}
+          saving={editSaving}
+          onTagChange={setEditTag}
           onOk={handleSaveEdit}
           onCancel={() => setEditOpen(false)}
-          destroyOnHidden
-          mask={{ closable: false }}
-        >
-          <Flex vertical gap="small">
-            <Typography.Text type="secondary">文件名</Typography.Text>
-            <Typography.Text>{editing?.orig_filename ?? '-'}</Typography.Text>
-            <Typography.Text type="secondary">资料类型</Typography.Text>
-            <Select
-              allowClear
-              placeholder="选择资料类型"
-              value={editTag}
-              onChange={(value) => setEditTag(value)}
-              options={tagOptions}
-            />
-          </Flex>
-        </Modal>
+        />
       </Flex>
     );
   },

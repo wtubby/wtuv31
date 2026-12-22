@@ -739,6 +739,7 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
             biz="bond"
             recordId={record.id}
             readOnly={!canEdit}
+            onChanged={onRefresh}
           />
         </Card>
       ),

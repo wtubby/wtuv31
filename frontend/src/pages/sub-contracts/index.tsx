@@ -1,6 +1,5 @@
 import {
   FileProtectOutlined,
-  PaperClipOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
@@ -11,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { request } from '@/api/request';
 import AmountProgress from '@/components/AmountProgress';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
   CrudFieldExtraContext,
@@ -471,29 +471,20 @@ const SubContractPage: React.FC = () => {
       title: '分包合同名称',
       dataIndex: 'contract_name',
       search: false,
-      render: (_, record) => {
-        const fileCount = Number(record.file_count) || 0;
-        return (
-          <Typography.Paragraph
-            ellipsis={{ rows: 2, tooltip: record.contract_name }}
-            style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
+      render: (_, record) => (
+        <Typography.Paragraph
+          ellipsis={{ rows: 2, tooltip: record.contract_name }}
+          style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
+        >
+          <AttachmentCountIcon count={record.file_count} label="合同" />
+          <Typography.Link
+            title={record.contract_name}
+            onClick={() => setDetail(record)}
           >
-            {fileCount > 0 ? (
-              <Tooltip title={`已上传 ${fileCount} 个合同附件`}>
-                <PaperClipOutlined
-                  style={{ marginRight: 4, color: token.colorTextSecondary }}
-                />
-              </Tooltip>
-            ) : null}
-            <Typography.Link
-              title={record.contract_name}
-              onClick={() => setDetail(record)}
-            >
-              {record.contract_name}
-            </Typography.Link>
-          </Typography.Paragraph>
-        );
-      },
+            {record.contract_name}
+          </Typography.Link>
+        </Typography.Paragraph>
+      ),
     },
     {
       title: '签约主体',

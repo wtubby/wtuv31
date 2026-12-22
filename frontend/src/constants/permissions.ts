@@ -15,8 +15,6 @@ export const MODULES = [
   { key: 'log', label: '日志设置' },
 ] as const;
 
-export type ModuleKey = (typeof MODULES)[number]['key'];
-
 export const MODULE_KEYS: string[] = MODULES.map((item) => item.key);
 
 /** 仅管理员可访问的模块（与后端 adminOnly 保持一致） */
@@ -29,7 +27,7 @@ export interface ModulePermission {
   canEdit: boolean;
 }
 
-export interface ModuleAccessContext {
+interface ModuleAccessContext {
   role: string | null | undefined;
   permissions: ModulePermission[] | null | undefined;
 }

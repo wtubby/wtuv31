@@ -2,6 +2,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { Tag, Typography } from 'antd';
 import type { FC } from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
   CrudPageApi,
@@ -29,6 +30,8 @@ export interface InvoiceListRow {
   main_contract_name?: string | null;
   sub_contract_name?: string | null;
   remarks?: string | null;
+  /** 服务端统计的发票附件数 */
+  file_count?: number | string | null;
   [key: string]: any;
 }
 
@@ -85,6 +88,7 @@ const DETAIL_DRAWERS: Record<
     onEdit?: () => void;
     onDelete?: () => void | Promise<void>;
     onSelectRecord?: (record: InvoiceDetailRecord) => void;
+    onChanged?: () => void;
   }>
 > = {
   in: InvoiceInDetailDrawer,
@@ -173,14 +177,17 @@ function buildColumns(
       title: '发票号码',
       dataIndex: 'inv_no',
       search: false,
-      width: 180,
+      width: 200,
       render: (_, record) => (
-        <Typography.Link
-          style={{ whiteSpace: 'normal', textAlign: 'left' }}
-          onClick={() => openDetail(record)}
-        >
-          {record.inv_no || '-'}
-        </Typography.Link>
+        <>
+          <AttachmentCountIcon count={record.file_count} label="发票" />
+          <Typography.Link
+            style={{ whiteSpace: 'normal', textAlign: 'left' }}
+            onClick={() => openDetail(record)}
+          >
+            {record.inv_no || '-'}
+          </Typography.Link>
+        </>
       ),
     },
     {
@@ -302,6 +309,7 @@ const InvoiceListPage: FC<{ config: InvoiceListConfig }> = ({ config }) => {
         onEdit={canEdit ? handleDetailEdit : undefined}
         onDelete={canEdit ? handleDetailDelete : undefined}
         onSelectRecord={(next) => setDetail(next as InvoiceListRow)}
+        onChanged={() => crudRef.current?.reload()}
       />
     </>
   );

@@ -16,7 +16,7 @@ import {
   USER_STATUS,
 } from './enums';
 
-export interface LogModuleMeta {
+interface LogModuleMeta {
   label: string;
   fields: Record<string, string>;
   enums?: Record<string, EnumDict>;

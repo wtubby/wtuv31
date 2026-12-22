@@ -13,6 +13,7 @@ import { requireAdmin, requireAuth } from '../middleware/auth.mjs';
 import { fail, parseId } from '../utils/http.mjs';
 import { escapeLikeKeyword } from '../utils/normalize.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
+import { buildModulePermissions } from '../utils/permissions.mjs';
 
 const router = Router();
 
@@ -60,15 +61,16 @@ async function readPermissions(conn, userId) {
     'SELECT module_key, can_view, can_edit FROM user_permissions WHERE user_id = ?',
     [userId],
   );
-  const map = new Map(rows.map((row) => [row.module_key, row]));
-  return MODULES.map((module) => {
-    const row = map.get(module.key);
-    return {
-      moduleKey: module.key,
-      canView: Boolean(row?.can_view),
-      canEdit: Boolean(row?.can_edit),
-    };
-  });
+  return buildModulePermissions(rows);
+}
+
+/** 除指定用户外仍处于启用状态的管理员数量（保证系统至少保留一个） */
+async function otherActiveAdminCount(conn, userId) {
+  const [[{ cnt }]] = await conn.query(
+    "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND status = 'active' AND id <> ?",
+    [userId],
+  );
+  return Number(cnt);
 }
 
 /** 列表 GET /api/users */
@@ -314,6 +316,7 @@ router.put('/:id', async (req, res) => {
     }
 
     let nextStatus = existing.status;
+    let bumpTokenVersion = false;
     if (hasOwn(body, 'status')) {
       if (!STATUS_VALUES.includes(body.status)) {
         await conn.rollback();
@@ -325,6 +328,8 @@ router.put('/:id', async (req, res) => {
         updates.push('status = ?');
         values.push(nextStatus);
         changes.status = { from: existing.status, to: nextStatus };
+        // 账号状态变更（禁用/重新启用）立即作废旧会话，避免重新启用后旧 Cookie 恢复登录
+        bumpTokenVersion = true;
       }
     }
 
@@ -382,10 +387,15 @@ router.put('/:id', async (req, res) => {
         return;
       }
       const passwordHash = await bcrypt.hash(password, 10);
-      updates.push('password = ?', 'token_version = token_version + 1');
+      updates.push('password = ?');
       values.push(passwordHash);
+      bumpTokenVersion = true;
       // 管理员重置密码：仅保留脱敏审计，不落明文与 hash
       changes.password = { from: '***', to: '已重置' };
+    }
+
+    if (bumpTokenVersion) {
+      updates.push('token_version = token_version + 1');
     }
 
     // 安全保护：不能禁用自己；系统至少保留一个启用的管理员
@@ -398,11 +408,7 @@ router.put('/:id', async (req, res) => {
       existing.role === 'admin' &&
       (nextRole !== 'admin' || nextStatus !== 'active')
     ) {
-      const [[{ cnt }]] = await conn.query(
-        "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND status = 'active' AND id <> ?",
-        [id],
-      );
-      if (Number(cnt) === 0) {
+      if ((await otherActiveAdminCount(conn, id)) === 0) {
         await conn.rollback();
         fail(res, '系统至少保留一个启用的管理员');
         return;
@@ -483,11 +489,7 @@ router.delete('/:id', async (req, res) => {
       return;
     }
     if (existing.role === 'admin' && existing.status === 'active') {
-      const [[{ cnt }]] = await conn.query(
-        "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND status = 'active' AND id <> ?",
-        [id],
-      );
-      if (Number(cnt) === 0) {
+      if ((await otherActiveAdminCount(conn, id)) === 0) {
         await conn.rollback();
         fail(res, '系统至少保留一个启用的管理员');
         return;

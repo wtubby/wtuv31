@@ -67,6 +67,35 @@ export function baseAmtSql(alias = 't') {
   return `CASE WHEN ${alias}.settle_date IS NOT NULL AND ${alias}.settle_amt > 0 THEN ${alias}.settle_amt ELSE ${alias}.contract_amt END`;
 }
 
+/** 总包合同详情卡片查询（收款/付款/发票详情共用，累计列由调用方传入） */
+export function mainContractCardSql(totalExpr, totalAlias) {
+  return `SELECT mc.id, mc.contract_name, mc.org_id, mc.client_id,
+      mc.contract_amt, mc.settle_amt, mc.settle_date,
+      COALESCE(mc.client_name, c.name) AS client_name,
+      COALESCE(mc.org_name, o.name) AS org_name,
+      ${totalExpr} AS ${totalAlias},
+      (${mainStatusSql('mc')}) AS status
+    FROM main_contracts mc
+    LEFT JOIN orgs o ON o.id = mc.org_id
+    LEFT JOIN company c ON c.id = mc.client_id
+    WHERE mc.id = ? LIMIT 1`;
+}
+
+/** 分包合同详情卡片查询（付款/发票详情共用，累计列由调用方传入） */
+export function subContractCardSql(totalExpr, totalAlias) {
+  return `SELECT sc.id, sc.contract_name, sc.org_id, sc.vendor_id, sc.main_contract_id,
+      sc.contract_amt, sc.settle_amt, sc.settle_date,
+      COALESCE(sc.vendor_name, c.name) AS vendor_name,
+      COALESCE(sc.org_name, o.name) AS org_name,
+      ${totalExpr} AS ${totalAlias},
+      (${subStatusSql('sc', 'mc')}) AS status
+    FROM sub_contracts sc
+    LEFT JOIN main_contracts mc ON mc.id = sc.main_contract_id
+    LEFT JOIN orgs o ON o.id = sc.org_id
+    LEFT JOIN company c ON c.id = sc.vendor_id
+    WHERE sc.id = ? LIMIT 1`;
+}
+
 /** 总包下所有分包合同核算基准之和 */
 export function mainSubContractAmtSql(alias = 't') {
   return `(SELECT COALESCE(SUM(CASE WHEN sc.settle_date IS NOT NULL AND sc.settle_amt > 0 THEN sc.settle_amt ELSE sc.contract_amt END), 0) FROM sub_contracts sc WHERE sc.main_contract_id = ${alias}.id)`;
@@ -81,6 +110,28 @@ export function mainSubPaidAmtSql(alias = 't') {
 export function mainBondsScopeSql(bondAlias = 'b', contractIdExpr = 't.id') {
   return `(${bondAlias}.main_contract_id = ${contractIdExpr} OR ${bondAlias}.sub_contract_id IN (SELECT sc.id FROM sub_contracts sc WHERE sc.main_contract_id = ${contractIdExpr}))`;
 }
+
+/** 担保基础联查（通用 CRUD 列表与担保详情共用，表别名固定 o/mc/mcc/sc/smc/scc） */
+export const BOND_JOIN_SQL = `LEFT JOIN orgs o ON o.id = t.org_id
+  LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id
+  LEFT JOIN company mcc ON mcc.id = mc.client_id
+  LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id
+  LEFT JOIN main_contracts smc ON smc.id = sc.main_contract_id
+  LEFT JOIN company scc ON scc.id = sc.vendor_id`;
+
+export const BOND_JOIN_COLUMNS = {
+  org_name: 'o.name',
+  main_contract_name: 'mc.contract_name',
+  main_client_name: 'mc.client_name',
+  main_company_name: 'mcc.name',
+  sub_contract_name: 'sc.contract_name',
+  sub_vendor_name: 'sc.vendor_name',
+  sub_company_name: 'scc.name',
+};
+
+export const BOND_JOIN_COLUMN_SQL = Object.entries(BOND_JOIN_COLUMNS)
+  .map(([alias, expr]) => `${expr} AS \`${alias}\``)
+  .join(', ');
 
 /** 45 天临期（含已过 end_date 但状态仍为 in_force，保持既有口径） */
 export function bondNearDueSql(bondAlias = 'b') {
@@ -166,13 +217,13 @@ export function subDocDownstreamSql(alias = 't') {
  * 归档资料模块白名单：与前端 ARCHIVE_FILE_MODULE_KEYS 保持同步。
  * 业务单据附件模块（invoice_out / receipt / bond 等）不计入「合同资料」。
  */
-export const MAIN_ARCHIVE_FILE_MODULES = [
+const MAIN_ARCHIVE_FILE_MODULES = [
   'main_contract',
   'guarantee',
   'settlement',
   'other',
 ];
-export const SUB_ARCHIVE_FILE_MODULES = ['sub_contract'];
+const SUB_ARCHIVE_FILE_MODULES = ['sub_contract'];
 export const MAIN_ARCHIVE_FILE_MODULE_SQL = sqlLiteralIn(
   MAIN_ARCHIVE_FILE_MODULES,
 );
@@ -188,6 +239,12 @@ export function mainFileCountSql(alias = 't') {
 /** 分包合同资料附件数（仅统计归档白名单模块，与详情摘要 / 合同资料 Tab 同源） */
 export function subFileCountSql(alias = 't') {
   return `(SELECT COUNT(*) FROM files f WHERE f.sub_contract_id = ${alias}.id AND f.file_module IN (${SUB_ARCHIVE_FILE_MODULE_SQL}))`;
+}
+
+/** 业务单据附件数（按 file_module + record_id 统计，与 /api/record-files 列表同口径） */
+export function recordFileCountSql(fileModule, alias = 't') {
+  const literal = String(fileModule).replace(/'/g, "''");
+  return `(SELECT COUNT(*) FROM files f WHERE f.file_module = '${literal}' AND f.record_id = ${alias}.id)`;
 }
 
 /** 操作日志 module 兼容历史旧值（早期写入的是 main-contract / sub-contract） */

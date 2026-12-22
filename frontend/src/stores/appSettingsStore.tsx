@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { queryPublicSettings } from '@/api/settings';
 
-export const DEFAULT_SYSTEM_NAME = '工程财务管理系统';
+const DEFAULT_SYSTEM_NAME = '工程财务管理系统';
 const DEFAULT_FAVICON = '/logo.png';
 
 interface AppSettingsContextValue {

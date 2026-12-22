@@ -8,14 +8,29 @@ const router = Router();
 
 router.use(requireAuth);
 
+const ACCOUNT_OPTION_SELECT = `SELECT ba.id AS value,
+  CONCAT_WS(' · ',
+    NULLIF(ba.acct_name, ''),
+    CASE WHEN ba.acct_no IS NOT NULL AND ba.acct_no <> ''
+         THEN CASE WHEN CHAR_LENGTH(ba.acct_no) > 4
+                   THEN CONCAT('尾号 ', RIGHT(ba.acct_no, 4))
+                   ELSE ba.acct_no END
+    END,
+    NULLIF(ba.acct_bank, '')) AS label,
+  ba.acct_name, ba.acct_no, ba.acct_bank
+  FROM bank_accounts ba`;
+
+const MAIN_CONTRACT_OPTION_SELECT = `SELECT mc.id AS value, mc.contract_name AS label, COALESCE(mc.org_name, o.name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id`;
+
+const SUB_CONTRACT_OPTION_SELECT = `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(sc.org_name, o.name) AS org_name, COALESCE(sc.vendor_name, c.name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id`;
+
 /** 各模块表单/筛选用的下拉选项 */
 const OPTION_SQL = {
   orgs: 'SELECT id AS value, name AS label FROM orgs WHERE is_active = 1 ORDER BY id ASC',
   companies:
     'SELECT id AS value, name AS label FROM company WHERE is_active = 1 ORDER BY id ASC',
-  'main-contracts':
-    'SELECT mc.id AS value, mc.contract_name AS label, COALESCE(mc.org_name, o.name) AS org_name, COALESCE(mc.client_name, c.name) AS client_name, mc.org_id, mc.contract_amt FROM main_contracts mc LEFT JOIN orgs o ON o.id = mc.org_id LEFT JOIN company c ON c.id = mc.client_id ORDER BY mc.id DESC',
-  'sub-contracts': `SELECT sc.id AS value, sc.contract_name AS label, COALESCE(sc.org_name, o.name) AS org_name, COALESCE(sc.vendor_name, c.name) AS vendor_name, sc.org_id, sc.contract_amt, ${bondSummarySql('sc')} AS bond_summary FROM sub_contracts sc LEFT JOIN orgs o ON o.id = sc.org_id LEFT JOIN company c ON c.id = sc.vendor_id ORDER BY sc.id DESC`,
+  'main-contracts': `${MAIN_CONTRACT_OPTION_SELECT} ORDER BY mc.id DESC`,
+  'sub-contracts': `${SUB_CONTRACT_OPTION_SELECT} ORDER BY sc.id DESC`,
   'file-modules':
     'SELECT file_module AS value, description AS label, host_scope FROM file_modules ORDER BY file_module ASC',
   'file-tags':
@@ -37,17 +52,7 @@ router.get('/org-accounts/:contractId', async (req, res) => {
   try {
     const scope = visibleOrgId(req.currentUser);
     const rows = await query(
-      `SELECT ba.id AS value,
-              CONCAT_WS(' · ',
-                NULLIF(ba.acct_name, ''),
-                CASE WHEN ba.acct_no IS NOT NULL AND ba.acct_no <> ''
-                     THEN CASE WHEN CHAR_LENGTH(ba.acct_no) > 4
-                               THEN CONCAT('尾号 ', RIGHT(ba.acct_no, 4))
-                               ELSE ba.acct_no END
-                END,
-                NULLIF(ba.acct_bank, '')) AS label,
-              ba.acct_name, ba.acct_no, ba.acct_bank
-       FROM bank_accounts ba
+      `${ACCOUNT_OPTION_SELECT}
        JOIN main_contracts mc ON mc.org_id = ba.org_id
        WHERE mc.id = ? AND ba.company_id IS NULL AND ba.status = 'active'
          ${scope !== null ? 'AND mc.org_id = ?' : ''}
@@ -81,17 +86,7 @@ router.get('/company-accounts/:contractId', async (req, res) => {
   try {
     const scope = visibleOrgId(req.currentUser);
     const rows = await query(
-      `SELECT ba.id AS value,
-              CONCAT_WS(' · ',
-                NULLIF(ba.acct_name, ''),
-                CASE WHEN ba.acct_no IS NOT NULL AND ba.acct_no <> ''
-                     THEN CASE WHEN CHAR_LENGTH(ba.acct_no) > 4
-                               THEN CONCAT('尾号 ', RIGHT(ba.acct_no, 4))
-                               ELSE ba.acct_no END
-                END,
-                NULLIF(ba.acct_bank, '')) AS label,
-              ba.acct_name, ba.acct_no, ba.acct_bank
-       FROM bank_accounts ba
+      `${ACCOUNT_OPTION_SELECT}
        JOIN sub_contracts sc ON sc.vendor_id = ba.company_id
        WHERE sc.id = ? AND ba.company_id IS NOT NULL AND ba.status = 'active'
          ${scope !== null ? 'AND sc.org_id = ?' : ''}
@@ -185,29 +180,12 @@ router.get('/:key', async (req, res) => {
     let rows;
     if (req.params.key === 'main-contracts' && scope !== null) {
       rows = await query(
-        `SELECT mc.id AS value, mc.contract_name AS label,
-                COALESCE(mc.org_name, o.name) AS org_name,
-                COALESCE(mc.client_name, c.name) AS client_name,
-                mc.org_id, mc.contract_amt
-         FROM main_contracts mc
-         LEFT JOIN orgs o ON o.id = mc.org_id
-         LEFT JOIN company c ON c.id = mc.client_id
-         WHERE mc.org_id = ?
-         ORDER BY mc.id DESC`,
+        `${MAIN_CONTRACT_OPTION_SELECT} WHERE mc.org_id = ? ORDER BY mc.id DESC`,
         [scope],
       );
     } else if (req.params.key === 'sub-contracts' && scope !== null) {
       rows = await query(
-        `SELECT sc.id AS value, sc.contract_name AS label,
-                COALESCE(sc.org_name, o.name) AS org_name,
-                COALESCE(sc.vendor_name, c.name) AS vendor_name,
-                sc.org_id, sc.contract_amt,
-                ${bondSummarySql('sc')} AS bond_summary
-         FROM sub_contracts sc
-         LEFT JOIN orgs o ON o.id = sc.org_id
-         LEFT JOIN company c ON c.id = sc.vendor_id
-         WHERE sc.org_id = ?
-         ORDER BY sc.id DESC`,
+        `${SUB_CONTRACT_OPTION_SELECT} WHERE sc.org_id = ? ORDER BY sc.id DESC`,
         [scope],
       );
     } else {

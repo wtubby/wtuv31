@@ -137,7 +137,6 @@ const SubContractDetailDrawer: React.FC<SubContractDetailDrawerProps> = ({
             children: (
               <SubOverviewTab
                 contract={contract}
-                metrics={metrics}
                 mainContract={summary?.main_contract ?? null}
                 canOpenMain={canAccessModule('main')}
                 onOpenMain={(id) =>

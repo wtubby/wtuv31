@@ -13,6 +13,7 @@ export interface InvoiceInDetailDrawerProps {
   onEdit?: () => void;
   onDelete?: () => void | Promise<void>;
   onSelectRecord?: (record: InvoiceInDetailRecord) => void;
+  onChanged?: () => void;
 }
 
 /** 进项发票详情抽屉：票据卡片 + 分包合同信息 / 开票记录 / 操作记录 */

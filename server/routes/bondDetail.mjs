@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
+import { BOND_JOIN_COLUMN_SQL, BOND_JOIN_SQL } from '../utils/contractSql.mjs';
 import { fail, parseId } from '../utils/http.mjs';
 import { buildChanges, buildSnapshot, writeOpLog } from '../utils/opLog.mjs';
 import {
@@ -24,24 +25,13 @@ import { isValidDate, validateAccountFields } from '../utils/validation.mjs';
 const router = Router();
 const guard = [requireAuth, requireModulePermission('bond')];
 
-/** 担保记录统一查询（与 business.mjs 通用 CRUD 的 join 列保持一致，并补充续保后向关联） */
+/** 担保记录统一查询（联查定义与 business.mjs 通用 CRUD 共用，并补充续保后向关联） */
 const BOND_SELECT_SQL = `SELECT t.*,
-    o.name AS org_name,
-    mc.contract_name AS main_contract_name,
-    mc.client_name AS main_client_name,
-    mcc.name AS main_company_name,
-    sc.contract_name AS sub_contract_name,
-    sc.vendor_name AS sub_vendor_name,
-    scc.name AS sub_company_name,
+    ${BOND_JOIN_COLUMN_SQL},
     COALESCE(mc.finish_date, smc.finish_date) AS contract_finish_date,
     (SELECT b2.id FROM bonds b2 WHERE b2.renewed_from_id = t.id ORDER BY b2.id ASC LIMIT 1) AS renewed_to_id
   FROM bonds t
-  LEFT JOIN orgs o ON o.id = t.org_id
-  LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id
-  LEFT JOIN company mcc ON mcc.id = mc.client_id
-  LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id
-  LEFT JOIN main_contracts smc ON smc.id = sc.main_contract_id
-  LEFT JOIN company scc ON scc.id = sc.vendor_id`;
+  ${BOND_JOIN_SQL}`;
 
 const LOG_FIELD_NAMES = [
   'org_id',

@@ -8,6 +8,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { Flex, Tag, Tooltip, Typography, theme } from 'antd';
 import type { ReactNode } from 'react';
 import { useRef, useState } from 'react';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
   CrudOption,
@@ -48,6 +49,8 @@ interface PaymentRow {
   acct_bank?: string | null;
   status: string;
   remarks?: string | null;
+  /** 服务端统计的付款附件数 */
+  file_count?: number | string | null;
   [key: string]: any;
 }
 
@@ -323,12 +326,15 @@ const PayPage: React.FC = () => {
       dataIndex: 'sub_contract_name',
       search: false,
       render: (_, record) => (
-        <Typography.Link
-          style={{ whiteSpace: 'normal', textAlign: 'left' }}
-          onClick={() => setDetail(record)}
-        >
-          {record.sub_contract_name || '-'}
-        </Typography.Link>
+        <>
+          <AttachmentCountIcon count={record.file_count} label="付款" />
+          <Typography.Link
+            style={{ whiteSpace: 'normal', textAlign: 'left' }}
+            onClick={() => setDetail(record)}
+          >
+            {record.sub_contract_name || '-'}
+          </Typography.Link>
+        </>
       ),
     },
     {
@@ -421,6 +427,7 @@ const PayPage: React.FC = () => {
         onEdit={canEdit ? handleDetailEdit : undefined}
         onDelete={canEdit ? handleDetailDelete : undefined}
         onSelectRecord={(next) => setDetail(next as PaymentRow)}
+        onChanged={() => crudRef.current?.reload()}
       />
     </>
   );

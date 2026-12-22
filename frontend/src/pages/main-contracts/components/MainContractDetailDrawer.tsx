@@ -128,7 +128,7 @@ const MainContractDetailDrawer: React.FC<MainContractDetailDrawerProps> = ({
             key: 'overview',
             label: '合同概览',
             icon: <FileTextOutlined />,
-            children: <MainOverviewTab contract={contract} metrics={metrics} />,
+            children: <MainOverviewTab contract={contract} />,
           },
           ...(canAccessModule('receive')
             ? [

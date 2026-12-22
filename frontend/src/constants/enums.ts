@@ -1,4 +1,4 @@
-export interface EnumEntry {
+interface EnumEntry {
   label: string;
   color?: string;
 }
@@ -188,14 +188,14 @@ export const LOG_MODULE_OPTIONS = toOptions(LOG_MODULE);
 
 /** 操作日志动作 */
 export const LOG_ACTION: EnumDict = {
-  create: { label: '新增', color: 'default' },
-  update: { label: '修改', color: 'default' },
-  delete: { label: '删除', color: 'default' },
-  login: { label: '登录', color: 'default' },
+  create: { label: '新增', color: 'success' },
+  update: { label: '修改', color: 'processing' },
+  delete: { label: '删除', color: 'error' },
+  login: { label: '登录', color: 'blue' },
   logout: { label: '退出', color: 'default' },
-  export: { label: '导出', color: 'default' },
-  import: { label: '导入', color: 'default' },
-  batch_update: { label: '批量修改', color: 'default' },
-  batch_delete: { label: '批量删除', color: 'default' },
+  export: { label: '导出', color: 'cyan' },
+  import: { label: '导入', color: 'purple' },
+  batch_update: { label: '批量修改', color: 'processing' },
+  batch_delete: { label: '批量删除', color: 'error' },
 };
 export const LOG_ACTION_OPTIONS = toOptions(LOG_ACTION);

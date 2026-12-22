@@ -1,4 +1,6 @@
 import {
+  BOND_JOIN_COLUMNS,
+  BOND_JOIN_SQL,
   bondSummarySql,
   mainBondsScopeSql,
   mainDocDownstreamSql,
@@ -7,6 +9,7 @@ import {
   mainOrgLockedSql,
   mainReceivedAmtSql,
   mainStatusSql,
+  recordFileCountSql,
   subDocDownstreamSql,
   subFileCountSql,
   subInvoicedAmtSql,
@@ -595,6 +598,9 @@ const CONFIGS = [
         columns: { main_contract_name: 'mc.contract_name' },
       },
     ],
+    extraColumns: [
+      { alias: 'file_count', expr: recordFileCountSql('receipt', 't') },
+    ],
     // 收款状态自动判定：有实际到账日期 → 已到账，否则已申请
     computedFields: [
       {
@@ -698,6 +704,9 @@ const CONFIGS = [
         columns: { vendor_name: 'COALESCE(sc.vendor_name, c.name)' },
       },
     ],
+    extraColumns: [
+      { alias: 'file_count', expr: recordFileCountSql('payment', 't') },
+    ],
     // 付款状态自动判定：有实际付款日期 → 已付款，否则已申请
     computedFields: [
       {
@@ -793,6 +802,9 @@ const CONFIGS = [
         columns: { sub_contract_name: 'sc.contract_name' },
       },
     ],
+    extraColumns: [
+      { alias: 'file_count', expr: recordFileCountSql('invoice_in', 't') },
+    ],
     fields: [
       {
         name: 'org_id',
@@ -876,6 +888,9 @@ const CONFIGS = [
         sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
         columns: { main_contract_name: 'mc.contract_name' },
       },
+    ],
+    extraColumns: [
+      { alias: 'file_count', expr: recordFileCountSql('invoice_out', 't') },
     ],
     fields: [
       {
@@ -962,6 +977,7 @@ const CONFIGS = [
         alias: 'contract_finish_date',
         expr: 'COALESCE(mc.finish_date, smc.finish_date)',
       },
+      { alias: 'file_count', expr: recordFileCountSql('bond', 't') },
     ],
     // 方向筛选：上游=挂总包合同，下游=挂分包合同
     // main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
@@ -987,37 +1003,7 @@ const CONFIGS = [
       }
       return null;
     },
-    joins: [
-      {
-        sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
-        columns: { org_name: 'o.name' },
-      },
-      {
-        sql: 'LEFT JOIN main_contracts mc ON mc.id = t.main_contract_id',
-        columns: {
-          main_contract_name: 'mc.contract_name',
-          main_client_name: 'mc.client_name',
-        },
-      },
-      {
-        sql: 'LEFT JOIN company mcc ON mcc.id = mc.client_id',
-        columns: { main_company_name: 'mcc.name' },
-      },
-      {
-        sql: 'LEFT JOIN sub_contracts sc ON sc.id = t.sub_contract_id',
-        columns: {
-          sub_contract_name: 'sc.contract_name',
-          sub_vendor_name: 'sc.vendor_name',
-        },
-      },
-      {
-        sql: 'LEFT JOIN main_contracts smc ON smc.id = sc.main_contract_id',
-      },
-      {
-        sql: 'LEFT JOIN company scc ON scc.id = sc.vendor_id',
-        columns: { sub_company_name: 'scc.name' },
-      },
-    ],
+    joins: [{ sql: BOND_JOIN_SQL, columns: BOND_JOIN_COLUMNS }],
     fields: [
       {
         name: 'org_id',

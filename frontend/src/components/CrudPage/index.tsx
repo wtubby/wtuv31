@@ -825,6 +825,7 @@ function CrudPage<T extends Record<string, unknown>>({
         return (
           <InputNumber
             controls={false}
+            disabled={isDisabled(field)}
             style={{ width: '100%' }}
             min={field.min}
             max={field.max}

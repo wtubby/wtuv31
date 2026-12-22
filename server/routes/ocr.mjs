@@ -1,7 +1,7 @@
-import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.mjs';
+import { extOf } from '../utils/fileStore.mjs';
 import { bizError, fail } from '../utils/http.mjs';
 import {
   loadOcrSettings,
@@ -14,13 +14,6 @@ const router = Router();
 router.use(requireAuth);
 
 const MAX_OCR_FILE_BYTES = 8 * 1024 * 1024;
-
-function extOf(filename) {
-  return path
-    .extname(String(filename ?? ''))
-    .toLowerCase()
-    .slice(1);
-}
 
 /** 内存接收单个识别文件（不落盘） */
 async function runOcrUpload(req, res) {
@@ -84,9 +77,6 @@ router.post('/invoice', async (req, res) => {
       throw bizError('请选择要识别的发票文件');
     }
     const ext = extOf(req.file.originalname);
-    if (!OCR_EXT_SET.has(ext)) {
-      throw bizError('仅支持 jpg/jpeg/png/bmp 图片、PDF 或 OFD 发票文件');
-    }
     const biz = String(req.body?.biz ?? '').trim();
     if (biz !== 'in' && biz !== 'out') {
       throw bizError('发票类型不合法');

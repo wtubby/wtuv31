@@ -1,5 +1,5 @@
 import { fetchFileBlob, triggerBlobDownload } from './files';
-import { notifyUnauthorized, request } from './request';
+import { type ApiResult, request, uploadFormData } from './request';
 
 /** 业务单据类型（与后端 record-files 的 biz 一致） */
 export type RecordBiz =
@@ -29,42 +29,31 @@ export interface RecordFileItem {
   creator_name?: string | null;
 }
 
-export interface RecordFilesMeta {
+interface RecordFilesMeta {
   upload: {
     max_size_mb: number;
     allowed_ext: string[];
   };
 }
 
-export interface RecordFileUpdatePayload {
+interface RecordFileUpdatePayload {
   file_tag?: string | null;
   version: number;
 }
 
-export interface RecordFilesApiResponse<T> {
-  success: boolean;
-  data: T;
-  errorCode?: string;
-  errorMessage?: string;
-}
-
 /** 记录附件列表 GET /api/record-files?biz=&record_id= */
 export async function queryRecordFiles(biz: RecordBiz, recordId: number) {
-  return request<RecordFilesApiResponse<RecordFileItem[]>>(
-    '/api/record-files',
-    {
-      method: 'GET',
-      params: { biz, record_id: recordId },
-    },
-  );
+  return request<ApiResult<RecordFileItem[]>>('/api/record-files', {
+    method: 'GET',
+    params: { biz, record_id: recordId },
+  });
 }
 
 /** 上传设置 GET /api/record-files/meta */
 export async function queryRecordFilesMeta() {
-  return request<RecordFilesApiResponse<RecordFilesMeta>>(
-    '/api/record-files/meta',
-    { method: 'GET' },
-  );
+  return request<ApiResult<RecordFilesMeta>>('/api/record-files/meta', {
+    method: 'GET',
+  });
 }
 
 /** 上传记录附件（multipart/form-data），携带会话 Cookie */
@@ -77,24 +66,7 @@ export async function uploadRecordFile(
   formData.append('file', file, file.name);
   formData.append('biz', biz);
   formData.append('record_id', String(recordId));
-  const res = await fetch('/api/record-files/upload', {
-    method: 'POST',
-    body: formData,
-    credentials: 'include',
-  });
-  if (res.status === 401) {
-    notifyUnauthorized();
-  }
-  let json: RecordFilesApiResponse<RecordFileItem[]>;
-  try {
-    json = (await res.json()) as RecordFilesApiResponse<RecordFileItem[]>;
-  } catch {
-    throw new Error(`上传失败（HTTP ${res.status}）`);
-  }
-  if (!res.ok || !json.success) {
-    throw new Error(json.errorMessage || `上传失败（HTTP ${res.status}）`);
-  }
-  return json;
+  return uploadFormData<RecordFileItem[]>('/api/record-files/upload', formData);
 }
 
 /** 修改资料类型 PATCH /api/record-files/:id */
@@ -102,18 +74,18 @@ export async function updateRecordFile(
   id: number,
   data: RecordFileUpdatePayload,
 ) {
-  return request<RecordFilesApiResponse<RecordFileItem>>(
-    `/api/record-files/${id}`,
-    { method: 'PATCH', data },
-  );
+  return request<ApiResult<RecordFileItem>>(`/api/record-files/${id}`, {
+    method: 'PATCH',
+    data,
+  });
 }
 
 /** 删除附件 DELETE /api/record-files/:id?version=x */
 export async function deleteRecordFile(id: number, version: number) {
-  return request<RecordFilesApiResponse<Record<string, never>>>(
-    `/api/record-files/${id}`,
-    { method: 'DELETE', params: { version } },
-  );
+  return request<ApiResult<Record<string, never>>>(`/api/record-files/${id}`, {
+    method: 'DELETE',
+    params: { version },
+  });
 }
 
 /** 鉴权获取附件预览 Blob */

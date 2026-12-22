@@ -1,10 +1,10 @@
-import { PaperClipOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
-import { App, Tag, Tooltip, Typography, theme } from 'antd';
+import { App, Tag, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { request } from '@/api/request';
 import AmountProgress from '@/components/AmountProgress';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
   CrudFieldExtraContext,
@@ -203,7 +203,6 @@ const MainContractPage: React.FC = () => {
   const { modal } = App.useApp();
   const { canEditModule } = useAuth();
   const canEdit = canEditModule('main');
-  const { token } = theme.useToken();
   const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<MainContractRow | null>(null);
   const crudRef = useRef<CrudPageApi<MainContractRow> | null>(null);
@@ -311,29 +310,20 @@ const MainContractPage: React.FC = () => {
       title: '合同名称',
       dataIndex: 'contract_name',
       search: false,
-      render: (_, record) => {
-        const fileCount = Number(record.file_count) || 0;
-        return (
-          <Typography.Paragraph
-            ellipsis={{ rows: 2, tooltip: record.contract_name }}
-            style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
+      render: (_, record) => (
+        <Typography.Paragraph
+          ellipsis={{ rows: 2, tooltip: record.contract_name }}
+          style={{ marginBottom: 0, lineHeight: '20px', textAlign: 'left' }}
+        >
+          <AttachmentCountIcon count={record.file_count} label="合同" />
+          <Typography.Link
+            title={record.contract_name}
+            onClick={() => setDetail(record)}
           >
-            {fileCount > 0 ? (
-              <Tooltip title={`已上传 ${fileCount} 个合同附件`}>
-                <PaperClipOutlined
-                  style={{ marginRight: 4, color: token.colorTextSecondary }}
-                />
-              </Tooltip>
-            ) : null}
-            <Typography.Link
-              title={record.contract_name}
-              onClick={() => setDetail(record)}
-            >
-              {record.contract_name}
-            </Typography.Link>
-          </Typography.Paragraph>
-        );
-      },
+            {record.contract_name}
+          </Typography.Link>
+        </Typography.Paragraph>
+      ),
     },
     {
       title: '签约主体',

@@ -40,7 +40,7 @@ interface SettingGroupDef {
   label: string;
   icon: ReactNode;
   description: string;
-  match: (item: SettingItem) => boolean;
+  match?: (item: SettingItem) => boolean;
 }
 
 const GROUP_DEFS: SettingGroupDef[] = [
@@ -71,10 +71,6 @@ const GROUP_DEFS: SettingGroupDef[] = [
     label: '其他设置',
     icon: <AppstoreOutlined />,
     description: '未归入以上分类的其他系统参数。',
-    match: (item) =>
-      !BASIC_KEYS.has(item.setting_key) &&
-      !isInvoiceOcrKey(item.setting_key) &&
-      !item.setting_key.startsWith('upload_'),
   },
 ];
 
@@ -125,21 +121,7 @@ function serializeFormValue(
 }
 
 function normalizeExisting(setting: SettingItem): string | null {
-  if (setting.value_type === 'boolean') {
-    return setting.setting_value === 'true' || setting.setting_value === '1'
-      ? 'true'
-      : 'false';
-  }
-  if (setting.value_type === 'number') {
-    const raw = setting.setting_value;
-    if (raw === null || raw === undefined || raw === '') {
-      return null;
-    }
-    const num = Number(raw);
-    return Number.isFinite(num) ? String(num) : String(raw);
-  }
-  const raw = setting.setting_value;
-  return raw === null || raw === undefined || raw === '' ? null : String(raw);
+  return serializeFormValue(setting, toFormValue(setting));
 }
 
 function isSecretKey(key: string): boolean {
@@ -347,7 +329,7 @@ const SystemPage: React.FC = () => {
       if (def.key === 'other') {
         items = settings.filter((item) => !assigned.has(item.setting_key));
       } else {
-        items = settings.filter((item) => def.match(item));
+        items = settings.filter((item) => def.match?.(item) ?? false);
         for (const item of items) {
           assigned.add(item.setting_key);
         }

@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { CurrentUser } from '@/api/auth';
 import { logoutAccount, queryCurrentUser } from '@/api/auth';
+import { resetUnauthorizedNotice } from '@/api/request';
 import type { ModulePermission } from '@/constants/permissions';
 import {
   resolveModuleAccess,
@@ -18,12 +19,8 @@ import {
 
 interface AuthContextValue {
   user: CurrentUser | null;
-  role: string | null;
   loading: boolean;
   initialized: boolean;
-  canAdmin: boolean;
-  /** 后端 /api/currentUser 返回的模块权限数组；null 表示尚未加载（登录态未知） */
-  permissions: ModulePermission[] | null;
   refreshUser: (options?: { silent?: boolean }) => Promise<CurrentUser | null>;
   logout: () => Promise<void>;
   canAccessModule: (moduleKey: string) => boolean;
@@ -36,14 +33,15 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 /** 多标签页登出同步键（仅存时间戳，不含任何凭证） */
 const LOGOUT_STORAGE_KEY = 'wtu:logout';
 
+/** 收到 403 后刷新权限的最小间隔，避免并发 403 触发多次请求 */
+const FORBIDDEN_REFRESH_INTERVAL_MS = 3000;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
-  const [permissions, setPermissions] = useState<ModulePermission[] | null>(
-    null,
-  );
   const mountedRef = useRef(true);
+  const lastForbiddenRefreshRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -60,13 +58,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const nextUser = res.data ?? null;
       if (mountedRef.current) {
         setUser(nextUser);
-        setPermissions(nextUser?.permissions ?? []);
+        if (nextUser) {
+          resetUnauthorizedNotice();
+        }
       }
       return nextUser;
     } catch {
       if (mountedRef.current) {
         setUser(null);
-        setPermissions(null);
       }
       return null;
     } finally {
@@ -84,7 +83,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleUnauthorized = () => {
       setUser(null);
-      setPermissions(null);
     };
     window.addEventListener('wtu:unauthorized', handleUnauthorized);
     return () => {
@@ -92,11 +90,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // 权限被收回 / 变更后（接口返回 403）节流刷新当前用户，同步菜单与按钮显隐
+  useEffect(() => {
+    if (!user) return;
+    const handleForbidden = () => {
+      const now = Date.now();
+      if (
+        now - lastForbiddenRefreshRef.current <
+        FORBIDDEN_REFRESH_INTERVAL_MS
+      ) {
+        return;
+      }
+      lastForbiddenRefreshRef.current = now;
+      void refreshUser({ silent: true });
+    };
+    window.addEventListener('wtu:forbidden', handleForbidden);
+    return () => {
+      window.removeEventListener('wtu:forbidden', handleForbidden);
+    };
+  }, [user, refreshUser]);
+
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === LOGOUT_STORAGE_KEY && event.newValue) {
         setUser(null);
-        setPermissions(null);
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -112,7 +129,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 本地登录态仍需清理
     }
     setUser(null);
-    setPermissions(null);
     try {
       // storage 事件不会触发当前标签页，仅通知其他标签页同步退出
       window.localStorage.setItem(LOGOUT_STORAGE_KEY, String(Date.now()));
@@ -121,26 +137,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const value = useMemo<AuthContextValue>(() => {
-    const role = user?.access ?? null;
-    const canAdmin = role === 'admin';
-    const canAccessModule = (moduleKey: string) =>
-      resolveModuleAccess({ role, permissions }, moduleKey);
-    const canEditModule = (moduleKey: string) =>
-      resolveModuleEdit({ role, permissions }, moduleKey);
-    return {
+  const role = user?.access ?? null;
+  const permissions = useMemo<ModulePermission[] | null>(
+    () => (user ? (user.permissions ?? []) : null),
+    [user],
+  );
+  const canAccessModule = useCallback(
+    (moduleKey: string) =>
+      resolveModuleAccess({ role, permissions }, moduleKey),
+    [role, permissions],
+  );
+  const canEditModule = useCallback(
+    (moduleKey: string) => resolveModuleEdit({ role, permissions }, moduleKey),
+    [role, permissions],
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
       user,
-      role,
       loading,
       initialized,
-      canAdmin,
-      permissions,
       refreshUser,
       logout,
       canAccessModule,
       canEditModule,
-    };
-  }, [user, loading, initialized, permissions, refreshUser, logout]);
+    }),
+    [
+      user,
+      loading,
+      initialized,
+      refreshUser,
+      logout,
+      canAccessModule,
+      canEditModule,
+    ],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

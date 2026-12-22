@@ -7,6 +7,7 @@ import multer from 'multer';
 import { pool, queryOne } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
 import { loadUploadSettings } from '../utils/fileSettings.mjs';
+import { extOf, unlinkQuiet } from '../utils/fileStore.mjs';
 import { bizError, fail } from '../utils/http.mjs';
 import { writeOpLog } from '../utils/opLog.mjs';
 import { resolvePhysicalPath } from '../utils/paths.mjs';
@@ -23,24 +24,6 @@ const AVATAR_CONTENT_TYPES = {
   webp: 'image/webp',
   gif: 'image/gif',
 };
-
-function extOf(filename) {
-  return path
-    .extname(String(filename ?? ''))
-    .toLowerCase()
-    .slice(1);
-}
-
-async function unlinkQuiet(filePath) {
-  if (!filePath) return;
-  try {
-    await fs.promises.unlink(filePath);
-  } catch (error) {
-    if (error?.code !== 'ENOENT') {
-      console.warn('[account] 删除物理文件失败:', filePath, error.message);
-    }
-  }
-}
 
 /** 修改当前用户密码 PUT /api/account/password */
 router.put('/password', async (req, res) => {
@@ -207,7 +190,7 @@ router.post('/avatar', async (req, res) => {
     newAbsPath = null;
     oldAbsPath = resolvePhysicalPath(settings.uploadRoot, existing.avatar);
     if (oldAbsPath) {
-      await unlinkQuiet(oldAbsPath);
+      await unlinkQuiet(oldAbsPath, 'account');
     }
 
     res.send({
@@ -216,7 +199,7 @@ router.post('/avatar', async (req, res) => {
     });
   } catch (error) {
     if (newAbsPath) {
-      await unlinkQuiet(newAbsPath);
+      await unlinkQuiet(newAbsPath, 'account');
     }
     if (error?.isBiz) {
       fail(res, error.message, error.errorCode);

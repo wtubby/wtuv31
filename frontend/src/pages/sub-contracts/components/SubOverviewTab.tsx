@@ -5,7 +5,6 @@ import dayjs from 'dayjs';
 import type {
   SubContractSummaryContract,
   SubMainContractRef,
-  SubSummaryMetrics,
 } from '@/components/contract-detail/types';
 import {
   CONTRACT_STATUS,
@@ -17,21 +16,14 @@ import { formatCurrencyOrDash } from '@/utils/format';
 
 export interface SubOverviewTabProps {
   contract: SubContractSummaryContract;
-  metrics: SubSummaryMetrics;
   mainContract: SubMainContractRef | null;
   onOpenMain: (id: number) => void;
   canOpenMain: boolean;
 }
 
-/** 数量展示：空值 '-'，有值追加单位「笔」 */
-function formatCount(value: number | null | undefined): string {
-  return value === null || value === undefined ? '-' : `${value} 笔`;
-}
-
-/** 分包合同概览 Tab：基本信息 + 资金与担保 + 所属总包合同（金额口径由顶部统计卡承载，此处不重复罗列） */
+/** 分包合同概览 Tab：基本信息 + 所属总包合同（金额口径由顶部统计卡承载，此处不重复罗列） */
 const SubOverviewTab: React.FC<SubOverviewTabProps> = ({
   contract,
-  metrics,
   mainContract,
   onOpenMain,
   canOpenMain,
@@ -41,7 +33,6 @@ const SubOverviewTab: React.FC<SubOverviewTabProps> = ({
       ? dayjs(contract.finish_date).diff(dayjs(contract.start_date), 'day')
       : null;
   const durationAbnormal = durationDays !== null && durationDays < 0;
-  const nearDueCount = metrics.bonds_near_due_count ?? 0;
 
   const baseItems: DescriptionsProps['items'] = [
     {
@@ -106,35 +97,6 @@ const SubOverviewTab: React.FC<SubOverviewTabProps> = ({
         <span style={{ whiteSpace: 'pre-wrap' }}>{contract.remarks}</span>
       ) : (
         <Typography.Text type="secondary">无备注</Typography.Text>
-      ),
-    },
-  ];
-
-  const fundItems: DescriptionsProps['items'] = [
-    {
-      key: 'base_amt',
-      label: '核算基准',
-      children: (
-        <Space size={6} wrap>
-          <span>{formatCurrencyOrDash(metrics.base_amt)}</span>
-          <Tag color={metrics.is_settled ? 'success' : 'default'}>
-            {metrics.is_settled ? '已结算' : '按合同额'}
-          </Tag>
-        </Space>
-      ),
-    },
-    {
-      key: 'bonds_in_force',
-      label: '在保担保',
-      children: formatCount(metrics.bonds_in_force_count),
-    },
-    {
-      key: 'bonds_near_due',
-      label: '临期担保',
-      children: (
-        <Typography.Text type={nearDueCount > 0 ? 'warning' : undefined}>
-          {formatCount(metrics.bonds_near_due_count)}
-        </Typography.Text>
       ),
     },
   ];
@@ -230,21 +192,6 @@ const SubOverviewTab: React.FC<SubOverviewTabProps> = ({
           column={{ xs: 1, sm: 2, lg: 3 }}
           styles={descriptionStyles}
           items={baseItems}
-        />
-      </Card>
-
-      <Card
-        size="small"
-        variant="borderless"
-        title="资金与担保"
-        styles={{ body: { padding: 16 } }}
-      >
-        <Descriptions
-          bordered
-          size="small"
-          column={{ xs: 1, sm: 2, lg: 3 }}
-          styles={descriptionStyles}
-          items={fundItems}
         />
       </Card>
 

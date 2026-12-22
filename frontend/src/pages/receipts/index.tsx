@@ -1,6 +1,7 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { Flex, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
   CrudPageApi,
@@ -33,6 +34,8 @@ interface ReceiptRow {
   acct_bank?: string | null;
   status: string;
   remarks?: string | null;
+  /** 服务端统计的收款附件数 */
+  file_count?: number | string | null;
   [key: string]: any;
 }
 
@@ -221,12 +224,15 @@ const ReceivePage: React.FC = () => {
       dataIndex: 'main_contract_name',
       search: false,
       render: (_, record) => (
-        <Typography.Link
-          style={{ whiteSpace: 'normal', textAlign: 'left' }}
-          onClick={() => setDetail(record)}
-        >
-          {record.main_contract_name || '-'}
-        </Typography.Link>
+        <>
+          <AttachmentCountIcon count={record.file_count} label="收款" />
+          <Typography.Link
+            style={{ whiteSpace: 'normal', textAlign: 'left' }}
+            onClick={() => setDetail(record)}
+          >
+            {record.main_contract_name || '-'}
+          </Typography.Link>
+        </>
       ),
     },
     {
@@ -313,6 +319,7 @@ const ReceivePage: React.FC = () => {
         onEdit={canEdit ? handleDetailEdit : undefined}
         onDelete={canEdit ? handleDetailDelete : undefined}
         onSelectRecord={(next) => setDetail(next as ReceiptRow)}
+        onChanged={() => crudRef.current?.reload()}
       />
     </>
   );

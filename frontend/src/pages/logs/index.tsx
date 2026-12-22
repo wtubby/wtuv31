@@ -16,6 +16,7 @@ import type { Dayjs } from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 import { request } from '@/api/request';
 import {
+  enumColor,
   enumText,
   LOG_ACTION,
   LOG_ACTION_OPTIONS,
@@ -28,6 +29,11 @@ import {
   logFieldValueText,
   logModuleLabel,
 } from '@/constants/logFields';
+import {
+  formatChanges,
+  isDiffEntry,
+  isNestedPermissionEntry,
+} from '@/utils/logChanges';
 
 interface LogRow {
   id: number;
@@ -53,61 +59,9 @@ interface LogQueryParams {
   end_date?: string;
 }
 
-const ACTION_TAG_COLOR: Record<string, string> = {
-  create: 'success',
-  update: 'processing',
-  delete: 'error',
-  login: 'blue',
-  logout: 'default',
-  export: 'cyan',
-  import: 'purple',
-  batch_update: 'processing',
-  batch_delete: 'error',
-};
-
 interface ChangeEntry {
   label: string;
   text: string;
-}
-
-function formatChanges(changes: unknown): string {
-  if (changes === null || changes === undefined || changes === '') {
-    return '-';
-  }
-  if (typeof changes === 'string') {
-    try {
-      return JSON.stringify(JSON.parse(changes), null, 2);
-    } catch {
-      return changes;
-    }
-  }
-  return JSON.stringify(changes, null, 2);
-}
-
-function isDiffEntry(
-  value: unknown,
-): value is { from?: unknown; to?: unknown } {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    (Object.hasOwn(value as object, 'from') ||
-      Object.hasOwn(value as object, 'to'))
-  );
-}
-
-function isNestedPermissionEntry(key: string, value: unknown): boolean {
-  if (
-    key !== 'permissions' ||
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value)
-  ) {
-    return false;
-  }
-  return Object.values(value as Record<string, unknown>).some((item) =>
-    isDiffEntry(item),
-  );
 }
 
 /** 解析变更内容：{字段:{from,to}} 解析为字段差异，其余作为扁平快照 */
@@ -260,7 +214,7 @@ const LogPage: React.FC = () => {
       dataIndex: 'action',
       width: 100,
       render: (_, record) => (
-        <Tag color={ACTION_TAG_COLOR[record.action] ?? 'default'}>
+        <Tag color={enumColor(LOG_ACTION, record.action)}>
           {enumText(LOG_ACTION, record.action, record.action)}
         </Tag>
       ),

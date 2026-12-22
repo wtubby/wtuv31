@@ -27,6 +27,7 @@ import {
   subPaidAmtSql,
   subStatusSql,
 } from '../utils/contractSql.mjs';
+import { parseId } from '../utils/http.mjs';
 import {
   forbidden,
   getModulePermissions,
@@ -34,11 +35,6 @@ import {
   requireModulePermission,
   visibleOrgId,
 } from '../utils/permissions.mjs';
-
-function parseContractId(raw) {
-  const id = Number(raw);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
 
 /** 金额统一两位小数字符串；null 原样透传（权限裁剪） */
 function toAmount(value) {
@@ -319,7 +315,7 @@ function createContractDetailRouter({
     '/:id/summary',
     requireModulePermission(moduleKey),
     async (req, res) => {
-      const id = parseContractId(req.params.id);
+      const id = parseId(req.params.id);
       if (!id) {
         res.send({
           success: false,
@@ -359,7 +355,7 @@ function createContractDetailRouter({
     '/:id/relation-counts',
     requireModulePermission(moduleKey),
     async (req, res) => {
-      const id = parseContractId(req.params.id);
+      const id = parseId(req.params.id);
       if (!id) {
         res.send({
           success: false,
@@ -402,7 +398,7 @@ function createContractDetailRouter({
     '/:id/logs',
     requireModulePermission(moduleKey),
     async (req, res) => {
-      const id = parseContractId(req.params.id);
+      const id = parseId(req.params.id);
       if (!id) {
         res.send({
           success: false,
@@ -486,4 +482,3 @@ const subContractDetailRouter = createContractDetailRouter({
 });
 
 export { mainContractDetailRouter, subContractDetailRouter };
-export default mainContractDetailRouter;

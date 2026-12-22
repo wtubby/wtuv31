@@ -2,7 +2,7 @@ import { request } from './request';
 
 export type BankAccountOwnerType = 'org' | 'company';
 
-export type AccountStatus = 'active' | 'frozen' | 'closed';
+type AccountStatus = 'active' | 'frozen' | 'closed';
 
 export interface BankAccountItem {
   id: number;

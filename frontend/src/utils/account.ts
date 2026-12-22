@@ -18,7 +18,7 @@ const DEFAULT_FIELDS = {
 const BANK_LIKE_DIGITS = /^\d{8,}$/;
 const DIGITS_ONLY = /^\d+$/;
 
-export interface AccountRuleLabels {
+interface AccountRuleLabels {
   /** 账号字段文案，默认「收款账号」 */
   noLabel?: string;
   /** 开户银行字段文案，默认「开户银行」 */

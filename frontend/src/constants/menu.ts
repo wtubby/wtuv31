@@ -15,7 +15,7 @@ import {
 } from '@ant-design/icons';
 import type { ComponentType, CSSProperties } from 'react';
 
-export interface MenuConfigItem {
+interface MenuConfigItem {
   path: string;
   label: string;
   moduleKey: string;

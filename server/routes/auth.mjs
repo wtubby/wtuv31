@@ -1,12 +1,12 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
-import {
-  SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
-} from '../constants/session.mjs';
 import { MODULES } from '../constants/users.mjs';
 import { query, queryOne } from '../db.mjs';
-import { destroySession } from '../middleware/auth.mjs';
+import { destroySession, validateSession } from '../middleware/auth.mjs';
+import {
+  buildModulePermissions,
+  fullPermission,
+} from '../utils/permissions.mjs';
 
 const router = Router();
 
@@ -22,24 +22,14 @@ async function loadUserPermissions(user) {
   if (user.role === 'admin') {
     return MODULES.map((module) => ({
       moduleKey: module.key,
-      canView: true,
-      canEdit: true,
+      ...fullPermission(),
     }));
   }
   const rows = await query(
     'SELECT module_key, can_view, can_edit FROM user_permissions WHERE user_id = ?',
     [user.id],
   );
-  const map = new Map(rows.map((row) => [row.module_key, row]));
-  return MODULES.map((module) => {
-    const row = map.get(module.key);
-    const canEdit = Boolean(row?.can_edit);
-    return {
-      moduleKey: module.key,
-      canView: Boolean(row?.can_view) || canEdit,
-      canEdit,
-    };
-  });
+  return buildModulePermissions(rows);
 }
 
 /** users 表中可安全下发给前端的字段 */
@@ -63,19 +53,9 @@ function toCurrentUser(row) {
     name: row.full_name || row.username,
     userid: String(row.id),
     access: row.role,
-    title: row.role,
-    email: '',
     avatar: row.avatar
       ? `/api/account/avatar?v=${encodeURIComponent(String(row.version ?? 0))}`
       : '',
-    signature: '',
-    group: '',
-    tags: [],
-    notifyCount: 0,
-    unreadCount: 0,
-    country: '',
-    phone: '',
-    address: '',
   };
 }
 
@@ -117,6 +97,7 @@ router.post('/login/account', async (req, res) => {
     await regenerateSession(req);
     req.session.userId = user.id;
     req.session.tokenVersion = Number(user.token_version ?? 0);
+    req.session.loginAt = Date.now();
     await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [
       user.id,
     ]);
@@ -138,46 +119,9 @@ router.post('/login/account', async (req, res) => {
 
 /** 当前用户 GET /api/currentUser */
 router.get('/currentUser', async (req, res) => {
-  const userId = req.session?.userId;
-  if (!userId) {
-    res.status(401).send({
-      success: false,
-      data: { isLogin: false },
-      errorCode: '401',
-      errorMessage: '请先登录！',
-    });
-    return;
-  }
-
   try {
-    const user = await queryOne(
-      `SELECT ${USER_COLUMNS} FROM users WHERE id = ? LIMIT 1`,
-      [userId],
-    );
-
-    // 用户被删除或禁用时，直接作废当前会话
-    if (user?.status !== 'active') {
-      await destroySession(req, res);
-      res.status(401).send({
-        success: false,
-        data: { isLogin: false },
-        errorCode: '401',
-        errorMessage: '账号不存在或已停用',
-      });
-      return;
-    }
-
-    // token_version 变更（改密/管理员重置密码）后，旧会话立即失效
-    if (
-      Number(req.session.tokenVersion ?? 0) !== Number(user.token_version ?? 0)
-    ) {
-      await destroySession(req, res);
-      res.status(401).send({
-        success: false,
-        data: { isLogin: false },
-        errorCode: '401',
-        errorMessage: '登录状态已变更，请重新登录',
-      });
+    const user = await validateSession(req, res, USER_COLUMNS);
+    if (!user) {
       return;
     }
 
@@ -198,14 +142,9 @@ router.get('/currentUser', async (req, res) => {
 });
 
 /** 退出登录 POST /api/login/outLogin */
-router.post('/login/outLogin', (req, res) => {
-  req.session.destroy((error) => {
-    if (error) {
-      console.error('[logout] session destroy failed:', error);
-    }
-    res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTIONS);
-    res.send({ success: true, data: {} });
-  });
+router.post('/login/outLogin', async (req, res) => {
+  await destroySession(req, res);
+  res.send({ success: true, data: {} });
 });
 
 export default router;

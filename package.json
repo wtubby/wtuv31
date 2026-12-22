@@ -16,6 +16,10 @@
     "biome": "biome check --write frontend/src scripts server",
     "biome:check": "biome check frontend/src scripts server",
     "biome:lint": "biome lint frontend/src scripts server",
+    "db:migrate:dry": "node scripts/migrate.mjs --dry-run",
+    "db:migrate:baseline": "node scripts/migrate.mjs --baseline",
+    "db:migrate": "node scripts/migrate.mjs",
+    "smoke:api": "node scripts/smoke-api.mjs",
     "prepare": "husky"
   },
   "dependencies": {

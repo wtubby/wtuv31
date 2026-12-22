@@ -6,7 +6,7 @@ export type BondPlanForm = 'cash' | 'letter' | 'any';
 
 export type BondActualForm = 'cash' | 'letter';
 
-export interface BondCreatePayload {
+interface BondCreatePayload {
   org_id: number;
   main_contract_id?: number | null;
   sub_contract_id?: number | null;
@@ -56,12 +56,14 @@ export interface BondRecord extends BondItem {
   contract_finish_date?: string | null;
   close_date?: string | null;
   refund_amt?: string | number | null;
+  /** 服务端统计的担保附件数 */
+  file_count?: number | string | null;
   created_at?: string | null;
   updated_at?: string | null;
   [key: string]: unknown;
 }
 
-export interface BondRegisterPayload {
+interface BondRegisterPayload {
   version: number;
   actual_form: BondActualForm;
   actual_amt: number;
@@ -75,7 +77,7 @@ export interface BondRegisterPayload {
   remarks?: string | null;
 }
 
-export interface BondRefundPayload {
+interface BondRefundPayload {
   version: number;
   close_date: string;
   refund_amt?: number | null;
@@ -85,7 +87,7 @@ export interface BondRefundPayload {
   remarks?: string | null;
 }
 
-export interface BondRenewPayload {
+interface BondRenewPayload {
   version: number;
   issuer: string;
   bond_no?: string | null;
@@ -96,12 +98,12 @@ export interface BondRenewPayload {
   remarks?: string | null;
 }
 
-export interface BondDetailResult {
+interface BondDetailResult {
   record: BondRecord;
   chain: BondRecord[];
 }
 
-export interface BondRenewResult {
+interface BondRenewResult {
   replaced: BondRecord;
   created: BondRecord;
 }

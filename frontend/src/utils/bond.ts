@@ -11,14 +11,14 @@ import { BOND_STATUS, BOND_TYPE, enumColor, enumText } from '@/constants/enums';
  */
 
 /** 担保摘要条目 */
-export interface BondSummaryItem {
+interface BondSummaryItem {
   type: string;
   status: string;
   endDate: string | null;
 }
 
 /** 临期阈值（天），与后端 contractSql.bondNearDueSql 的 45 天一致 */
-export const BOND_NEAR_DUE_DAYS = 45;
+const BOND_NEAR_DUE_DAYS = 45;
 
 /** 解析 bond_summary，兼容仅 type:status 两段的历史格式 */
 export function parseBondSummary(summary?: unknown): BondSummaryItem[] {
@@ -38,7 +38,7 @@ export function isBondActive(item: BondSummaryItem): boolean {
 }
 
 /** 距到期天数；无到期日或日期非法返回 null */
-export function bondDaysToDue(endDate?: string | null): number | null {
+function bondDaysToDue(endDate?: string | null): number | null {
   if (!endDate) {
     return null;
   }
@@ -50,12 +50,7 @@ export function bondDaysToDue(endDate?: string | null): number | null {
 }
 
 /** 担保展示形态：担保中 / 临期 / 已逾期 / 已失效 / 其它状态 */
-export type BondVisual =
-  | 'active'
-  | 'near_due'
-  | 'overdue'
-  | 'expired'
-  | 'other';
+type BondVisual = 'active' | 'near_due' | 'overdue' | 'expired' | 'other';
 
 /** 按状态与到期日判定展示形态 */
 export function bondVisual(item: BondSummaryItem): BondVisual {
@@ -89,13 +84,13 @@ export function bondItemText(item: BondSummaryItem): string {
 }
 
 /** 有效状态派生所需的最小记录字段（列表行、详情记录、担保 Tab 行共用） */
-export interface BondStatusLike {
+interface BondStatusLike {
   status?: string | null;
   end_date?: string | null;
   contract_finish_date?: string | null;
 }
 
-export type EffectiveStatusKind =
+type EffectiveStatusKind =
   | 'pending'
   | 'active'
   | 'near_due'

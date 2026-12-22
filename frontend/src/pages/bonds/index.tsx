@@ -2,8 +2,10 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import type { BondRecord } from '@/api/bonds';
+import AttachmentCountIcon from '@/components/AttachmentCountIcon';
 import type {
   CrudFieldConfig,
+  CrudFieldExtraContext,
   CrudPageApi,
   CrudToolbarFilter,
 } from '@/components/CrudPage';
@@ -24,6 +26,17 @@ import { formatAmount } from '@/utils/format';
 import BondDetailDrawer from './BondDetailDrawer';
 import CounterpartyName from './CounterpartyName';
 
+/** 非待登记担保仅可修改备注：关联合同、类型与约定金额/形式在后端同样禁止修改 */
+const isNonPendingLocked = (record: Record<string, unknown> | null) =>
+  Boolean(record && record.status !== 'pending');
+
+const nonPendingEditExtra = ({ record }: CrudFieldExtraContext) =>
+  record && record.status !== 'pending' ? (
+    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      非待登记担保仅可修改备注
+    </Typography.Text>
+  ) : null;
+
 const fields: CrudFieldConfig[] = [
   {
     name: 'main_contract_id',
@@ -33,6 +46,7 @@ const fields: CrudFieldConfig[] = [
     dependencies: ['sub_contract_id'],
     clearOnChange: ['sub_contract_id', 'org_id'],
     fillFromOption: { org_id: 'org_id' },
+    disabledOnEdit: isNonPendingLocked,
     rules: [
       ({ getFieldValue }) => ({
         validator: () => {
@@ -54,6 +68,7 @@ const fields: CrudFieldConfig[] = [
     optionsUrl: '/api/options/sub-contracts',
     clearOnChange: ['main_contract_id', 'org_id'],
     fillFromOption: { org_id: 'org_id' },
+    disabledOnEdit: isNonPendingLocked,
   },
   {
     name: 'org_id',
@@ -69,6 +84,8 @@ const fields: CrudFieldConfig[] = [
     type: 'select',
     required: true,
     options: BOND_TYPE_OPTIONS,
+    disabledOnEdit: isNonPendingLocked,
+    extra: nonPendingEditExtra,
   },
   {
     name: 'plan_amt',
@@ -76,6 +93,8 @@ const fields: CrudFieldConfig[] = [
     type: 'decimal',
     required: true,
     min: 0,
+    precision: 2,
+    disabledOnEdit: isNonPendingLocked,
   },
   {
     name: 'plan_form',
@@ -83,6 +102,7 @@ const fields: CrudFieldConfig[] = [
     type: 'select',
     defaultValue: 'any',
     options: BOND_PLAN_FORM_OPTIONS,
+    disabledOnEdit: isNonPendingLocked,
   },
   {
     name: 'remarks',
@@ -188,6 +208,11 @@ const BondPage: React.FC = () => {
             <Tag color={isUpstream ? 'blue' : 'purple'} style={{ margin: 0 }}>
               {isUpstream ? '上游' : '下游'}
             </Tag>
+            <AttachmentCountIcon
+              count={record.file_count}
+              label="担保"
+              style={{ marginRight: 0 }}
+            />
             <Typography.Link
               title={contractName || undefined}
               style={{ whiteSpace: 'normal', textAlign: 'left' }}

@@ -13,28 +13,27 @@ import {
   Descriptions,
   Drawer,
   Flex,
-  Popconfirm,
   Row,
   Space,
   Spin,
-  Statistic,
   Table,
   Tabs,
   Tag,
-  Tooltip,
   Typography,
   theme,
 } from 'antd';
 import dayjs from 'dayjs';
 import type { FC, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { request } from '@/api/request';
-import OperationLogPanel, {
-  type OperationLogRow,
-} from '@/components/OperationLogPanel';
+import AmountRatioPanel from '@/components/contract-detail/AmountRatioPanel';
+import DetailDrawerFooter from '@/components/contract-detail/DetailDrawerFooter';
+import RemarkValue from '@/components/contract-detail/RemarkValue';
+import { useRecordDetailData } from '@/components/contract-detail/useRecordDetailData';
+import OperationLogPanel from '@/components/OperationLogPanel';
 import RecordFilesField from '@/components/RecordFilesField';
 import { CONTRACT_STATUS, enumColor, enumText } from '@/constants/enums';
 import { LOG_FIELDS } from '@/constants/logFields';
+import { resolveRowAmountRatioBasis } from '@/utils/amountRatio';
 import { formatCurrency, formatCurrencyOrDash } from '@/utils/format';
 import InvoiceOutPrintTemplate, {
   printInvoiceOutTemplate,
@@ -88,6 +87,8 @@ export interface InvoiceDetailDrawerProps {
   canEdit?: boolean;
   /** 在「开票记录」中切换查看同一合同下的其它发票 */
   onSelectRecord?: (record: InvoiceDetailRecord) => void;
+  /** 附件新增/删除后通知列表刷新附件数 */
+  onChanged?: () => void;
 }
 
 interface VariantConfig {
@@ -137,98 +138,6 @@ const VARIANT_CONFIG: Record<InvoiceVariant, VariantConfig> = {
     deleteTitle: '确定删除该进项发票吗？',
     tagColor: 'cyan',
   },
-};
-
-interface RatioBasis {
-  amount: number;
-  label: '合同额' | '结算额';
-  hint?: string;
-}
-
-const toDateKey = (value?: string | null): string => {
-  const matched = String(value ?? '').match(/^\d{4}-\d{2}-\d{2}/);
-  return matched ? matched[0] : '';
-};
-
-/**
- * 行级占比基准：以合同结算日期为分界（含当天）。
- * 结算日前按合同额，结算日及之后按结算额（结算额未填时分母缺失，不回退合同额）。
- */
-function resolveRowAmountRatioBasis(
-  contract: InvoiceContractInfo | null,
-  bizDate?: string | null,
-): RatioBasis {
-  const amountContract = Number(contract?.contract_amt) || 0;
-  const amountSettlement = Number(contract?.settle_amt) || 0;
-  const settlementKey = toDateKey(contract?.settle_date);
-  const bizKey = toDateKey(bizDate);
-  if (!settlementKey || !bizKey) {
-    return { amount: amountContract, label: '合同额' };
-  }
-  if (bizKey < settlementKey) {
-    return { amount: amountContract, label: '合同额', hint: '结算前 · ' };
-  }
-  return {
-    amount: Math.max(amountSettlement, 0),
-    label: '结算额',
-    hint: '结算日及之后 · ',
-  };
-}
-
-const RemarkValue: FC<{ value?: string | null }> = ({ value }) => {
-  if (!value?.trim()) {
-    return <>无备注</>;
-  }
-  return (
-    <Typography.Paragraph ellipsis={{ rows: 2, tooltip: value }}>
-      {value}
-    </Typography.Paragraph>
-  );
-};
-
-/** 金额面板：开票金额 + 税率 + 开票日期 + 占结算额/合同额比例 */
-const InvoiceAmountPanel: FC<{
-  invoice: InvoiceDetailRecord;
-  contract: InvoiceContractInfo | null;
-  tagColor: string;
-  background: string;
-}> = ({ invoice, contract, tagColor, background }) => {
-  const amount = Number(invoice.inv_amt) || 0;
-  const basis = resolveRowAmountRatioBasis(contract, invoice.inv_date);
-  const ratio = basis.amount > 0 ? (amount / basis.amount) * 100 : null;
-  const isOver = ratio !== null && Number(ratio.toFixed(2)) > 100;
-  const hasTaxRate =
-    invoice.tax_rate !== null &&
-    invoice.tax_rate !== undefined &&
-    invoice.tax_rate !== '';
-  const invDate = invoice.inv_date
-    ? dayjs(invoice.inv_date).format('YYYY-MM-DD')
-    : '-';
-  return (
-    <Card hoverable size="small" styles={{ root: { background } }}>
-      <Flex vertical align="center" gap="small">
-        <Flex align="center" justify="center" gap="small" wrap>
-          <Typography.Text strong>开票金额</Typography.Text>
-          {hasTaxRate ? (
-            <Tag color={tagColor}>税率 {invoice.tax_rate}%</Tag>
-          ) : null}
-        </Flex>
-        <Statistic value={amount} prefix="¥" precision={2} />
-        <Flex justify="center" align="center" wrap gap="middle">
-          <Typography.Text type="secondary">{invDate}</Typography.Text>
-          {ratio !== null ? (
-            <Tooltip
-              title={`${basis.hint ?? ''}占${basis.label} ${ratio.toFixed(2)}%（${formatCurrency(basis.amount)}）`}
-            >
-              <Typography.Text type={isOver ? 'danger' : 'secondary'}>
-                占{basis.label} {ratio.toFixed(2)}%
-              </Typography.Text>
-            </Tooltip>
-          ) : null}
-        </Flex>
-      </Flex>
-    </Card>
-  );
 };
 
 /** 所属合同信息卡片：合同名称/状态、金额与累计开票、购销双方 */
@@ -322,27 +231,35 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
   onDelete,
   canEdit = true,
   onSelectRecord,
+  onChanged,
 }) => {
   const config = VARIANT_CONFIG[variant];
   const { token } = theme.useToken();
   const [activeTab, setActiveTab] = useState('contract');
-  const [contract, setContract] = useState<InvoiceContractInfo | null>(null);
-  const [contractLoading, setContractLoading] = useState(false);
-  const [history, setHistory] = useState<InvoiceDetailRecord[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [logs, setLogs] = useState<OperationLogRow[]>([]);
-  const [logsLoading, setLogsLoading] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLDivElement>(null);
 
   const displayData = record;
-  const invoiceId = displayData?.id;
-  const invoiceVersion = displayData?.version;
   const contractId = displayData
     ? variant === 'out'
       ? displayData.main_contract_id
       : displayData.sub_contract_id
     : null;
+  const {
+    contract,
+    contractLoading,
+    history,
+    historyLoading,
+    logs,
+    logsLoading,
+  } = useRecordDetailData<InvoiceContractInfo, InvoiceDetailRecord>({
+    open,
+    apiBase: config.apiBase,
+    recordId: displayData?.id,
+    version: displayData?.version,
+    historyFilterKey: config.historyFilterKey,
+    historyContractId: contractId,
+  });
   const contractInfo =
     contract &&
     contractId !== null &&
@@ -354,87 +271,8 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
   useEffect(() => {
     if (!open) {
       setActiveTab('contract');
-      setContract(null);
-      setHistory([]);
-      setLogs([]);
     }
   }, [open]);
-
-  useEffect(() => {
-    if (!open || !invoiceId) return;
-    let cancelled = false;
-    setContractLoading(true);
-    request<{ success: boolean; data: InvoiceDetailRecord }>(
-      `${config.apiBase}/${invoiceId}/detail`,
-      { method: 'GET' },
-    )
-      .then((res) => {
-        if (!cancelled) setContract(res.data?.contract ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setContract(null);
-      })
-      .finally(() => {
-        if (!cancelled) setContractLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, config.apiBase, invoiceId, invoiceVersion]);
-
-  useEffect(() => {
-    if (!open || !invoiceId) return;
-    let cancelled = false;
-    setLogsLoading(true);
-    request<{ success: boolean; data: OperationLogRow[] }>(
-      `${config.apiBase}/${invoiceId}/logs`,
-      { method: 'GET' },
-    )
-      .then((res) => {
-        if (!cancelled) setLogs(res.data ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setLogs([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLogsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, config.apiBase, invoiceId, invoiceVersion]);
-
-  useEffect(() => {
-    if (!open || !contractId) return;
-    let cancelled = false;
-    setHistoryLoading(true);
-    request<{ success: boolean; data: InvoiceDetailRecord[] }>(config.apiBase, {
-      method: 'GET',
-      params: {
-        current: 1,
-        pageSize: 100,
-        [config.historyFilterKey]: contractId,
-      },
-    })
-      .then((res) => {
-        if (!cancelled) setHistory(res.data ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setHistory([]);
-      })
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    open,
-    config.apiBase,
-    config.historyFilterKey,
-    contractId,
-    invoiceVersion,
-  ]);
 
   const contractName =
     (displayData?.[config.contractNameKey] as string | null | undefined) ||
@@ -579,6 +417,7 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
                   recordId={displayData.id}
                   readOnly={!canEdit}
                   layout="cards"
+                  onChanged={onChanged}
                 />
               </Card>
             </Flex>
@@ -655,29 +494,12 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
       }
       footer={
         displayData ? (
-          <Flex align="center" justify="space-between" gap={12}>
-            <div>
-              {onDelete ? (
-                <Popconfirm
-                  title={config.deleteTitle}
-                  okText="删除"
-                  cancelText="取消"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => onDelete()}
-                >
-                  <Button danger>删除</Button>
-                </Popconfirm>
-              ) : null}
-            </div>
-            <Space>
-              {onEdit ? (
-                <Button type="primary" onClick={onEdit}>
-                  编辑
-                </Button>
-              ) : null}
-              <Button onClick={onClose}>关闭</Button>
-            </Space>
-          </Flex>
+          <DetailDrawerFooter
+            deleteTitle={config.deleteTitle}
+            onDelete={onDelete}
+            onEdit={onEdit}
+            onClose={onClose}
+          />
         ) : undefined
       }
     >
@@ -688,10 +510,27 @@ const InvoiceDetailDrawer: FC<InvoiceDetailDrawerProps> = ({
               <Card>
                 <Row gutter={16}>
                   <Col xs={24} sm={8}>
-                    <InvoiceAmountPanel
-                      invoice={displayData}
-                      contract={contractInfo}
-                      tagColor={config.tagColor}
+                    <AmountRatioPanel
+                      title="开票金额"
+                      badge={
+                        displayData.tax_rate !== null &&
+                        displayData.tax_rate !== undefined &&
+                        displayData.tax_rate !== '' ? (
+                          <Tag color={config.tagColor}>
+                            税率 {displayData.tax_rate}%
+                          </Tag>
+                        ) : null
+                      }
+                      amount={Number(displayData.inv_amt) || 0}
+                      dateText={
+                        displayData.inv_date
+                          ? dayjs(displayData.inv_date).format('YYYY-MM-DD')
+                          : '-'
+                      }
+                      basis={resolveRowAmountRatioBasis(
+                        contractInfo,
+                        displayData.inv_date,
+                      )}
                       background={
                         variant === 'out'
                           ? token.colorWarningBg

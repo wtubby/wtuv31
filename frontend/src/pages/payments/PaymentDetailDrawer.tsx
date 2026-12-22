@@ -14,6 +14,8 @@ export interface PaymentDetailDrawerProps {
   onDelete?: () => void | Promise<void>;
   /** 在「付款记录」中切换查看同一分包合同下的其它付款 */
   onSelectRecord?: (record: PaymentDetailRecord) => void;
+  /** 附件新增/删除后通知列表刷新附件数 */
+  onChanged?: () => void;
 }
 
 /** 付款详情抽屉：金额卡片 + 分包/总包合同信息 / 付款记录 / 操作记录 */

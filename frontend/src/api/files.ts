@@ -1,8 +1,13 @@
-import { notifyUnauthorized, request } from './request';
+import {
+  type ApiResult,
+  checkAuthResponse,
+  request,
+  uploadFormData,
+} from './request';
 
 export type HostScope = 'MAIN' | 'SUB' | 'BOTH';
 
-export interface FileTagItem {
+interface FileTagItem {
   tag_key: string;
   tag_name: string;
   host_scope: HostScope;
@@ -11,7 +16,7 @@ export interface FileTagItem {
   description?: string | null;
 }
 
-export interface FileModuleItem {
+interface FileModuleItem {
   file_module: string;
   host_scope: HostScope;
   host_table: string;
@@ -56,7 +61,7 @@ export interface FileItem {
   sub_contract_name?: string | null;
 }
 
-export interface FileListQuery {
+interface FileListQuery {
   main_contract_id?: number;
   sub_contract_id?: number;
   file_module?: string;
@@ -69,28 +74,21 @@ export interface FileListQuery {
   pageSize?: number;
 }
 
-export interface FileUpdatePayload {
+interface FileUpdatePayload {
   file_tag?: string | null;
   version: number;
 }
 
-export interface ApiResponse<T> {
-  success: boolean;
-  data: T;
-  errorCode?: string;
-  errorMessage?: string;
-}
-
 /** 资料类型与文件模块字典 GET /api/files/meta */
 export async function queryFilesMeta() {
-  return request<ApiResponse<FilesMeta>>('/api/files/meta', {
+  return request<ApiResult<FilesMeta>>('/api/files/meta', {
     method: 'GET',
   });
 }
 
 /** 文件列表 GET /api/files */
 export async function queryFiles(params: FileListQuery) {
-  return request<ApiResponse<FileItem[]> & { total?: number }>('/api/files', {
+  return request<ApiResult<FileItem[]> & { total?: number }>('/api/files', {
     method: 'GET',
     params,
   });
@@ -98,7 +96,7 @@ export async function queryFiles(params: FileListQuery) {
 
 /** 修改资料类型 PATCH /api/files/:id */
 export async function updateFile(id: number, data: FileUpdatePayload) {
-  return request<ApiResponse<FileItem>>(`/api/files/${id}`, {
+  return request<ApiResult<FileItem>>(`/api/files/${id}`, {
     method: 'PATCH',
     data,
   });
@@ -106,7 +104,7 @@ export async function updateFile(id: number, data: FileUpdatePayload) {
 
 /** 删除文件 DELETE /api/files/:id?version=x */
 export async function deleteFile(id: number, version: number) {
-  return request<ApiResponse<Record<string, never>>>(`/api/files/${id}`, {
+  return request<ApiResult<Record<string, never>>>(`/api/files/${id}`, {
     method: 'DELETE',
     params: { version },
   });
@@ -114,24 +112,7 @@ export async function deleteFile(id: number, version: number) {
 
 /** 上传文件（multipart/form-data），使用 fetch 携带会话 Cookie */
 export async function uploadFileRequest(formData: FormData) {
-  const res = await fetch('/api/files/upload', {
-    method: 'POST',
-    body: formData,
-    credentials: 'include',
-  });
-  if (res.status === 401) {
-    notifyUnauthorized();
-  }
-  let json: ApiResponse<FileItem[]>;
-  try {
-    json = (await res.json()) as ApiResponse<FileItem[]>;
-  } catch {
-    throw new Error(`上传失败（HTTP ${res.status}）`);
-  }
-  if (!res.ok || !json.success) {
-    throw new Error(json.errorMessage || `上传失败（HTTP ${res.status}）`);
-  }
-  return json;
+  return uploadFormData<FileItem[]>('/api/files/upload', formData);
 }
 
 /** 携带会话 Cookie 获取二进制内容；若后端返回 JSON 业务错误则抛出 errorMessage */
@@ -140,14 +121,12 @@ export async function fetchFileBlob(url: string): Promise<Blob> {
     method: 'GET',
     credentials: 'include',
   });
-  if (res.status === 401) {
-    notifyUnauthorized();
-  }
+  checkAuthResponse(res);
   const contentType = res.headers.get('content-type') || '';
   if (!res.ok || contentType.includes('application/json')) {
     let message = `请求失败（HTTP ${res.status}）`;
     try {
-      const json = (await res.json()) as Partial<ApiResponse<unknown>>;
+      const json = (await res.json()) as Partial<ApiResult<unknown>>;
       if (json?.errorMessage) message = json.errorMessage;
     } catch {
       // ignore parse error
