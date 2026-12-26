@@ -22,6 +22,7 @@ import {
   Select,
   Switch,
   Tag,
+  Typography,
 } from 'antd';
 import type { FC, ReactNode } from 'react';
 import {
@@ -156,13 +157,12 @@ const DisplayField: FC<DisplayFieldProps> = ({ field, form, options }) => {
       sourceValue !== undefined && String(item.value) === String(sourceValue),
   );
   const text = matched ? String(matched[textKey] ?? matched.label ?? '') : '';
-  return (
-    <Input
-      disabled
-      readOnly
-      value={text}
-      placeholder={field.placeholder ?? '选择后自动带出'}
-    />
+  return text ? (
+    <Typography.Text>{text}</Typography.Text>
+  ) : (
+    <Typography.Text type="secondary">
+      {field.placeholder ?? '选择后自动带出'}
+    </Typography.Text>
   );
 };
 

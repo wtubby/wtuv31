@@ -48,6 +48,7 @@ import {
   BondRefundModal,
   BondRegisterModal,
   BondRenewModal,
+  BondUndoRefundModal,
 } from './BondWorkflowModals';
 import CounterpartyName from './CounterpartyName';
 
@@ -147,9 +148,9 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
   const [chainLoading, setChainLoading] = useState(false);
   const [logs, setLogs] = useState<BondLogItem[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
-  const [modal, setModal] = useState<'register' | 'refund' | 'renew' | null>(
-    null,
-  );
+  const [modal, setModal] = useState<
+    'register' | 'refund' | 'renew' | 'undo-refund' | null
+  >(null);
 
   const recordId = record?.id;
   const recordVersion = record?.version;
@@ -296,13 +297,13 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
   } else if (effective.kind === 'overdue') {
     notice = {
       type: 'error',
-      title: `${isLetter ? '保函' : '担保'}已于 ${record.end_date} 到期，已逾期 ${Math.abs(effective.days ?? 0)} 天`,
+      title: `${isLetter ? '保函' : '担保'}已于 ${record.end_date} 到期，已脱保 ${Math.abs(effective.days ?? 0)} 天`,
       description: isLetter
-        ? '请续登记保函以延续担保，或办理退还解除。'
+        ? '工程尚未竣工且担保已断档，请及时续登记保函。'
         : '请核对履约情况并办理退还。',
       action: canEdit ? (
         <Space wrap>
-          {isLetter ? (
+          {isLetter && !hasSuccessor ? (
             <Button
               size="small"
               type="primary"
@@ -311,34 +312,49 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
               续登记保函
             </Button>
           ) : null}
-          <Button size="small" onClick={() => setModal('refund')}>
-            {isLetter ? '退还/解除' : '退还'}
-          </Button>
+          {isCash ? (
+            <Button size="small" onClick={() => setModal('refund')}>
+              退还
+            </Button>
+          ) : null}
         </Space>
       ) : undefined,
     };
   } else if (effective.kind === 'expired') {
-    notice = {
-      type: 'warning',
-      title: `${isLetter ? '保函' : '担保'}已于 ${record.end_date} 到期，已失效`,
-      description: record.contract_finish_date
-        ? '项目已竣工，无需续保，可办理退还解除。'
-        : undefined,
-      action:
-        canEdit && record.status === 'in_force' ? (
-          <Button size="small" onClick={() => setModal('refund')}>
-            {isLetter ? '退还/解除' : '退还'}
-          </Button>
-        ) : undefined,
-    };
+    notice = hasSuccessor
+      ? {
+          type: 'info',
+          title: '该保函已续保，原记录已过期',
+          description: successor
+            ? `新保函生效日期 ${successor.start_date || '-'}，到期日期 ${successor.end_date || '-'}。`
+            : undefined,
+          action: successor ? (
+            <Button
+              size="small"
+              onClick={() => {
+                onSelectRecord(successor);
+                setActiveTab('info');
+              }}
+            >
+              查看新保函
+            </Button>
+          ) : undefined,
+        }
+      : {
+          type: 'info',
+          title: `${isLetter ? '保函' : '担保'}已于 ${record.end_date || '-'} 到期，已过期`,
+          description: record.contract_finish_date
+            ? '项目已竣工，保函自然到期，无需再处理。'
+            : undefined,
+        };
   } else if (effective.kind === 'near_due') {
     notice = {
       type: 'warning',
       title: `${isLetter ? '保函' : '担保'}将于 ${record.end_date} 到期（剩 ${effective.days ?? 0} 天）`,
-      description: isLetter ? '建议及时续登记保函，避免担保断档。' : undefined,
+      description: isLetter ? '建议及时续登记保函，避免担保脱保。' : undefined,
       action: canEdit ? (
         <Space wrap>
-          {isLetter ? (
+          {isLetter && !hasSuccessor ? (
             <Button
               size="small"
               type="primary"
@@ -347,39 +363,28 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
               续登记保函
             </Button>
           ) : null}
-          <Button size="small" onClick={() => setModal('refund')}>
-            办理退还
-          </Button>
+          {isCash ? (
+            <Button size="small" onClick={() => setModal('refund')}>
+              办理退还
+            </Button>
+          ) : null}
         </Space>
-      ) : undefined,
-    };
-  } else if (effective.kind === 'replaced') {
-    notice = {
-      type: 'info',
-      title: '该担保已续保，由新保函接续',
-      description: successor
-        ? `新保函生效日期 ${successor.start_date || '-'}，到期日期 ${successor.end_date || '-'}。`
-        : undefined,
-      action: successor ? (
-        <Button
-          size="small"
-          onClick={() => {
-            onSelectRecord(successor);
-            setActiveTab('info');
-          }}
-        >
-          查看新保函
-        </Button>
       ) : undefined,
     };
   } else if (effective.kind === 'refunded') {
     notice = {
       type: 'success',
-      title: `已办理退还/解除（${record.close_date || '-'}）`,
+      title: `已办理退还（${record.close_date || '-'}）`,
       description:
         isCash && record.refund_amt !== null && record.refund_amt !== undefined
           ? `实际退还金额 ${formatCurrency(record.refund_amt)}`
           : undefined,
+      action:
+        canEdit && isCash ? (
+          <Button size="small" danger onClick={() => setModal('undo-refund')}>
+            撤销退还
+          </Button>
+        ) : undefined,
     };
   }
 
@@ -534,7 +539,7 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
           },
         ]
       : []),
-    ...(effective.kind === 'replaced'
+    ...(hasSuccessor
       ? [
           {
             key: 'successor',
@@ -559,7 +564,7 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
 
   const showRetireCard =
     effective.kind === 'refunded' ||
-    effective.kind === 'replaced' ||
+    hasSuccessor ||
     effective.kind === 'other' ||
     Boolean(record.close_date) ||
     (record.refund_amt !== null &&
@@ -681,11 +686,7 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
           {showRetireCard ? (
             <Card
               size="small"
-              title={
-                effective.kind === 'replaced'
-                  ? '续保与终止信息'
-                  : '退还与终止信息'
-              }
+              title={hasSuccessor ? '续保与终止信息' : '退还与终止信息'}
             >
               <Descriptions
                 size="small"
@@ -760,11 +761,22 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
   ];
 
   const canDelete = Boolean(
-    canEdit && onDelete && record.status === 'pending' && !hasSuccessor,
+    canEdit && onDelete && effective.kind === 'pending' && !hasSuccessor,
   );
-  const canRegister = canEdit && record.status === 'pending';
-  const canRefund = canEdit && record.status === 'in_force';
-  const canRenew = canEdit && record.status === 'in_force' && isLetter;
+  const canRegister = canEdit && effective.kind === 'pending';
+  const canRefund =
+    canEdit &&
+    isCash &&
+    effective.kind !== 'pending' &&
+    effective.kind !== 'refunded';
+  const canUndoRefund = canEdit && isCash && effective.kind === 'refunded';
+  const canRenew =
+    canEdit &&
+    isLetter &&
+    !hasSuccessor &&
+    (effective.kind === 'active' ||
+      effective.kind === 'near_due' ||
+      effective.kind === 'overdue');
 
   return (
     <>
@@ -795,11 +807,13 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
                 <Button onClick={onEdit}>编辑</Button>
               ) : null}
               {canRefund ? (
-                <Button
-                  type={canRenew ? 'default' : 'primary'}
-                  onClick={() => setModal('refund')}
-                >
-                  {isLetter ? '退还/解除' : '退还'}
+                <Button type="primary" onClick={() => setModal('refund')}>
+                  退还
+                </Button>
+              ) : null}
+              {canUndoRefund ? (
+                <Button danger onClick={() => setModal('undo-refund')}>
+                  撤销退还
                 </Button>
               ) : null}
               {canRenew ? (
@@ -869,6 +883,12 @@ const BondDetailDrawer: FC<BondDetailDrawerProps> = ({
           />
           <BondRenewModal
             open={modal === 'renew'}
+            record={record}
+            onCancel={() => setModal(null)}
+            onSuccess={handleFlowSuccess}
+          />
+          <BondUndoRefundModal
+            open={modal === 'undo-refund'}
             record={record}
             onCancel={() => setModal(null)}
             onSuccess={handleFlowSuccess}

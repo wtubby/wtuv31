@@ -22,6 +22,7 @@ import {
   refundBond,
   registerBond,
   renewBond,
+  undoRefundBond,
 } from '@/api/bonds';
 import {
   BOND_ACTUAL_FORM_OPTIONS,
@@ -360,7 +361,7 @@ export const BondRegisterModal: FC<BondRegisterModalProps> = ({
   );
 };
 
-/* ------------------------------ 退还 / 解除弹窗 ------------------------------ */
+/* ------------------------------ 退还担保弹窗（仅现金） ------------------------------ */
 
 export interface BondRefundModalProps {
   open: boolean;
@@ -378,7 +379,6 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
   const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
-  const isCash = record?.actual_form === 'cash';
   const typeText = enumText(BOND_TYPE, record?.type ?? '', '-');
   const actualAmt =
     record?.actual_amt !== null &&
@@ -392,10 +392,7 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
     form.resetFields();
     form.setFieldsValue({
       close_date: dayjs(),
-      refund_amt:
-        record.actual_form === 'cash' && actualAmt !== null
-          ? actualAmt
-          : undefined,
+      refund_amt: actualAmt !== null ? actualAmt : undefined,
       payee_acct_name: record.payer_acct_name ?? '',
       payee_acct_no: record.payer_acct_no ?? '',
       payee_acct_bank: record.payer_acct_bank ?? '',
@@ -406,30 +403,21 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
   const handleFinish = async (values: Record<string, any>) => {
     if (!record || submitting) return;
     const closeDate = formatDayjs(values.close_date) ?? '';
-    const refundAmt = isCash ? Number(values.refund_amt) : null;
-    const payeeName = isCash ? trimOrNull(values.payee_acct_name) : null;
-    const payeeNo = isCash ? trimOrNull(values.payee_acct_no) : null;
-    const payeeBank = isCash ? trimOrNull(values.payee_acct_bank) : null;
-    const isLetter = record.actual_form === 'letter';
-    const payeeText = isCash
-      ? [payeeName, payeeNo, payeeBank].filter(Boolean).join(' / ') || '-'
-      : '不涉及（保函解除）';
+    const refundAmt = Number(values.refund_amt);
+    const payeeName = trimOrNull(values.payee_acct_name);
+    const payeeNo = trimOrNull(values.payee_acct_no);
+    const payeeBank = trimOrNull(values.payee_acct_bank);
+    const payeeText =
+      [payeeName, payeeNo, payeeBank].filter(Boolean).join(' / ') || '-';
     // 全额一次性退还口径：小于实缴金额会整单终结且不可撤销，确认前醒目提醒
-    const partialRefund =
-      isCash &&
-      actualAmt !== null &&
-      refundAmt !== null &&
-      refundAmt < actualAmt;
+    const partialRefund = actualAmt !== null && refundAmt < actualAmt;
     const confirmed = await new Promise<boolean>((resolve) => {
       modal.confirm({
-        title: isLetter ? '确认解除保函' : '确认退还担保',
+        title: '确认退还担保',
         content: (
           <Flex vertical gap={6}>
             <div>实际终止日期：{closeDate || '-'}</div>
-            <div>
-              实际退还金额：
-              {isCash ? formatCurrency(refundAmt) : '不涉及（保函解除）'}
-            </div>
+            <div>实际退还金额：{formatCurrency(refundAmt)}</div>
             <div>出款账户：{payeeText}</div>
             {partialRefund ? (
               <Alert
@@ -441,7 +429,7 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
             ) : null}
           </Flex>
         ),
-        okText: isLetter ? '确认解除' : '确认退还',
+        okText: '确认退还',
         cancelText: '取消',
         okButtonProps: { danger: true },
         onOk: () => resolve(true),
@@ -460,11 +448,7 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
         payee_acct_bank: payeeBank,
         remarks: trimOrNull(values.remarks),
       });
-      message.success(
-        record.actual_form === 'letter'
-          ? '已解除保函，状态更新为已退还'
-          : '退还成功，状态更新为已退还',
-      );
+      message.success('退还成功，状态更新为已退还');
       await onSuccess(res.data);
     } catch {
       // 错误提示由 request errorHandler 统一处理
@@ -475,14 +459,14 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
 
   return (
     <Modal
-      title={record?.actual_form === 'letter' ? '解除保函' : '退还担保'}
+      title="退还担保"
       open={open}
       width={640}
       onCancel={() => {
         if (!submitting) onCancel();
       }}
       onOk={() => form.submit()}
-      okText={record?.actual_form === 'letter' ? '确认解除' : '确认退还'}
+      okText="确认退还"
       cancelText="取消"
       confirmLoading={submitting}
       closable={!submitting}
@@ -493,16 +477,12 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
         type="warning"
         showIcon
         title={`即将办理退还：${typeText} · 实缴金额 ${formatCurrency(record?.actual_amt)}`}
-        description={
-          isCash
-            ? '退还金额不得超过实缴金额；收款方账户默认带出缴纳方账户，可修改。'
-            : '保函类担保退还仅记录终止日期，不涉及资金退还。'
-        }
+        description="退还金额不得超过实缴金额；收款方账户默认带出缴纳方账户，可修改。"
         style={{ marginBottom: 16 }}
       />
       <Form form={form} layout="vertical" onFinish={handleFinish}>
         <Row gutter={16}>
-          <Col span={isCash ? 12 : 24}>
+          <Col span={12}>
             <Form.Item
               name="close_date"
               label="实际终止日期"
@@ -517,96 +497,86 @@ export const BondRefundModal: FC<BondRefundModalProps> = ({
               <DatePicker style={{ width: '100%' }} />
             </Form.Item>
           </Col>
-          {isCash ? (
-            <Col span={12}>
-              <Form.Item
-                name="refund_amt"
-                label="实际退还金额"
-                rules={[
-                  { required: true, message: '请填写实际退还金额' },
-                  {
-                    validator: (_rule: unknown, value: unknown) => {
-                      if (
-                        value === undefined ||
-                        value === null ||
-                        value === ''
-                      ) {
-                        return Promise.resolve();
-                      }
-                      const num = Number(value);
-                      if (!Number.isFinite(num) || num < 0) {
-                        return Promise.reject(
-                          new Error('实际退还金额不能小于 0'),
-                        );
-                      }
-                      if (actualAmt !== null && num > actualAmt) {
-                        return Promise.reject(
-                          new Error('实际退还金额不能超过实际缴纳金额'),
-                        );
-                      }
+          <Col span={12}>
+            <Form.Item
+              name="refund_amt"
+              label="实际退还金额"
+              rules={[
+                { required: true, message: '请填写实际退还金额' },
+                {
+                  validator: (_rule: unknown, value: unknown) => {
+                    if (value === undefined || value === null || value === '') {
                       return Promise.resolve();
-                    },
+                    }
+                    const num = Number(value);
+                    if (!Number.isFinite(num) || num < 0) {
+                      return Promise.reject(
+                        new Error('实际退还金额不能小于 0'),
+                      );
+                    }
+                    if (actualAmt !== null && num > actualAmt) {
+                      return Promise.reject(
+                        new Error('实际退还金额不能超过实际缴纳金额'),
+                      );
+                    }
+                    return Promise.resolve();
                   },
-                ]}
-                extra={
-                  actualAmt !== null
-                    ? `不得超过实缴金额 ${formatCurrency(actualAmt)}`
-                    : undefined
-                }
-              >
-                <InputNumber
-                  controls={false}
-                  style={{ width: '100%' }}
-                  min={0}
-                  max={actualAmt ?? undefined}
-                  precision={2}
-                  prefix="¥"
-                  placeholder="请输入退还金额"
-                />
-              </Form.Item>
-            </Col>
-          ) : null}
-          {isCash ? (
-            <>
-              <Col span={24}>
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: 'block', marginBottom: 8 }}
-                >
-                  收款方账户（现金退还时填写，选填）
-                </Typography.Text>
-              </Col>
-              <Col span={8}>
-                <Form.Item
-                  name="payee_acct_name"
-                  label="收款方账户名"
-                  dependencies={['payee_acct_no', 'payee_acct_bank']}
-                  rules={createAccountRules({
-                    noLabel: '收款方账号',
-                    bankLabel: '开户银行',
-                    nameLabel: '收款方账户名',
-                    fields: {
-                      name: 'payee_acct_name',
-                      no: 'payee_acct_no',
-                      bank: 'payee_acct_bank',
-                    },
-                  })}
-                >
-                  <Input maxLength={200} placeholder="账户户名" />
-                </Form.Item>
-              </Col>
-              <Col span={8}>
-                <Form.Item name="payee_acct_no" label="收款方账号">
-                  <Input maxLength={30} placeholder="银行账号" />
-                </Form.Item>
-              </Col>
-              <Col span={8}>
-                <Form.Item name="payee_acct_bank" label="收款方开户银行">
-                  <Input maxLength={200} placeholder="开户银行" />
-                </Form.Item>
-              </Col>
-            </>
-          ) : null}
+                },
+              ]}
+              extra={
+                actualAmt !== null
+                  ? `不得超过实缴金额 ${formatCurrency(actualAmt)}`
+                  : undefined
+              }
+            >
+              <InputNumber
+                controls={false}
+                style={{ width: '100%' }}
+                min={0}
+                max={actualAmt ?? undefined}
+                precision={2}
+                prefix="¥"
+                placeholder="请输入退还金额"
+              />
+            </Form.Item>
+          </Col>
+          <Col span={24}>
+            <Typography.Text
+              type="secondary"
+              style={{ display: 'block', marginBottom: 8 }}
+            >
+              收款方账户（现金退还时填写，选填）
+            </Typography.Text>
+          </Col>
+          <Col span={8}>
+            <Form.Item
+              name="payee_acct_name"
+              label="收款方账户名"
+              dependencies={['payee_acct_no', 'payee_acct_bank']}
+              rules={createAccountRules({
+                noLabel: '收款方账号',
+                bankLabel: '开户银行',
+                nameLabel: '收款方账户名',
+                fields: {
+                  name: 'payee_acct_name',
+                  no: 'payee_acct_no',
+                  bank: 'payee_acct_bank',
+                },
+              })}
+            >
+              <Input maxLength={200} placeholder="账户户名" />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item name="payee_acct_no" label="收款方账号">
+              <Input maxLength={30} placeholder="银行账号" />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item name="payee_acct_bank" label="收款方开户银行">
+              <Input maxLength={200} placeholder="开户银行" />
+            </Form.Item>
+          </Col>
           <Col span={24}>
             <Form.Item name="remarks" label="备注">
               <Input.TextArea
@@ -711,7 +681,7 @@ export const BondRenewModal: FC<BondRenewModalProps> = ({
         type="info"
         showIcon
         title={`原保函：${record?.issuer || '未填开立机构'} · ${record?.bond_no || '无编号'} · 实缴 ${formatCurrency(record?.actual_amt)}`}
-        description={`原保函到期日 ${record?.end_date || '-'}。确认后原保函标记为「已续保」，新保函继承担保类型、约定金额与合同信息，状态直接生效为担保中。`}
+        description={`原保函到期日 ${record?.end_date || '-'}。确认后原保函自动变为「已过期」，新保函继承担保类型、约定金额与合同信息，状态直接生效为担保中。`}
         style={{ marginBottom: 16 }}
       />
       <Form form={form} layout="vertical" onFinish={handleFinish}>
@@ -798,6 +768,93 @@ export const BondRenewModal: FC<BondRenewModalProps> = ({
             </Form.Item>
           </Col>
         </Row>
+      </Form>
+    </Modal>
+  );
+};
+
+/* ------------------------------ 撤销退还弹窗（仅现金） ------------------------------ */
+
+export interface BondUndoRefundModalProps {
+  open: boolean;
+  record: BondRecord | null;
+  onCancel: () => void;
+  onSuccess: (updated: BondRecord) => void | Promise<void>;
+}
+
+export const BondUndoRefundModal: FC<BondUndoRefundModalProps> = ({
+  open,
+  record,
+  onCancel,
+  onSuccess,
+}) => {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ reason: string }>();
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open || !record) return;
+    form.resetFields();
+  }, [open, record, form]);
+
+  const handleFinish = async (values: { reason: string }) => {
+    if (!record || submitting) return;
+    const reason = trimOrNull(values.reason);
+    if (!reason) return;
+    setSubmitting(true);
+    try {
+      const res = await undoRefundBond(record.id, {
+        version: record.version,
+        reason,
+      });
+      message.success('已撤销退还，担保恢复至退还前状态');
+      await onSuccess(res.data);
+    } catch {
+      // 错误提示由 request errorHandler 统一处理
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="撤销退还"
+      open={open}
+      width={520}
+      onCancel={() => {
+        if (!submitting) onCancel();
+      }}
+      onOk={() => form.submit()}
+      okText="确认撤销"
+      cancelText="取消"
+      okButtonProps={{ danger: true }}
+      confirmLoading={submitting}
+      closable={!submitting}
+      mask={{ closable: false }}
+      destroyOnHidden
+    >
+      <Alert
+        type="warning"
+        showIcon
+        title={`当前退还记录：${record?.close_date || '-'} · 退还金额 ${formatCurrency(record?.refund_amt)}`}
+        description="撤销后将清空终止日期、退还金额与收款方账户，记录恢复为「担保中 / 已脱保」，之后可重新办理退还。本次操作会完整记入操作日志。"
+        style={{ marginBottom: 16 }}
+      />
+      <Form form={form} layout="vertical" onFinish={handleFinish}>
+        <Form.Item
+          name="reason"
+          label="撤销原因"
+          rules={[
+            { required: true, whitespace: true, message: '请填写撤销原因' },
+          ]}
+        >
+          <Input.TextArea
+            rows={3}
+            maxLength={200}
+            showCount
+            placeholder="例如：退还金额录错、终止日期填错、误操作等"
+          />
+        </Form.Item>
       </Form>
     </Modal>
   );

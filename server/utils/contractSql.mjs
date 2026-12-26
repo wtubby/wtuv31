@@ -133,45 +133,63 @@ export const BOND_JOIN_COLUMN_SQL = Object.entries(BOND_JOIN_COLUMNS)
   .map(([alias, expr]) => `${expr} AS \`${alias}\``)
   .join(', ');
 
-/** 45 天临期（含已过 end_date 但状态仍为 in_force，保持既有口径） */
+/** 45 天临期（已登记、未续保、未终止、45天内到期） */
 export function bondNearDueSql(bondAlias = 'b') {
-  return `${bondAlias}.status = 'in_force' AND ${bondAlias}.end_date IS NOT NULL AND ${bondAlias}.end_date <= DATE_ADD(CURDATE(), INTERVAL 45 DAY)`;
+  return `${bondAlias}.actual_form IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bonds b_next WHERE b_next.renewed_from_id = ${bondAlias}.id) AND ${bondAlias}.close_date IS NULL AND ${bondAlias}.end_date IS NOT NULL AND ${bondAlias}.end_date >= CURDATE() AND ${bondAlias}.end_date <= DATE_ADD(CURDATE(), INTERVAL 45 DAY)`;
 }
 
-/** 有效在保：物理状态为担保中且未过期（无到期日视为长期有效） */
+/** 有效在保：已登记、未续保、未终止且未过期（无到期日视为长期有效） */
 export function bondInForceSql(bondAlias = 'b') {
-  return `${bondAlias}.status = 'in_force' AND (${bondAlias}.end_date IS NULL OR ${bondAlias}.end_date >= CURDATE())`;
+  return `${bondAlias}.actual_form IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bonds b_next WHERE b_next.renewed_from_id = ${bondAlias}.id) AND ${bondAlias}.close_date IS NULL AND (${bondAlias}.end_date IS NULL OR ${bondAlias}.end_date >= CURDATE())`;
+}
+
+/**
+ * 担保派生状态（5 个标准状态，不再读取物理 status 列）：
+ * - pending: 待登记（未登记实际缴纳信息）
+ * - refunded: 已退还（仅针对现金：actual_form = 'cash' 且已填终止日期）
+ * - expired: 已过期（已被续保替代、保函已终止，或已过到期日且合同已竣工）
+ * - overdue: 已脱保（已过到期日且合同未竣工）
+ * - in_force: 担保中（其余已登记记录）
+ */
+export function bondStatusSql(
+  alias = 't',
+  mainFinishExpr = 'COALESCE(mc.finish_date, smc.finish_date)',
+) {
+  return `CASE
+  WHEN ${alias}.actual_form IS NULL THEN 'pending'
+  WHEN ${alias}.actual_form = 'cash' AND ${alias}.close_date IS NOT NULL THEN 'refunded'
+  WHEN EXISTS (SELECT 1 FROM bonds b_next WHERE b_next.renewed_from_id = ${alias}.id)
+    OR (${alias}.actual_form = 'letter' AND ${alias}.close_date IS NOT NULL)
+    OR (${alias}.end_date IS NOT NULL AND ${alias}.end_date < CURDATE() AND ${mainFinishExpr} IS NOT NULL) THEN 'expired'
+  WHEN ${alias}.end_date IS NOT NULL AND ${alias}.end_date < CURDATE() AND ${mainFinishExpr} IS NULL THEN 'overdue'
+  ELSE 'in_force'
+END`;
 }
 
 /**
  * 担保摘要（列表「担保」列与分包合同下拉共用）：
- * - 输出格式 type:有效状态:到期日，多条以逗号分隔（如 performance:in_force:2026-12-31）
- * - 代表记录口径：同一类型优先取「担保中且未到期」的一条，其次取「担保中但已到期」的一条，
- *   最后取其他状态中 id 最大的一条（避免重新登记后把仍在保的旧记录顶掉）
- * - 有效状态：状态仍为 in_force 但到期日已过的，按合同竣工日期区分：
- *   关联合同已竣工 → expired（已失效），未竣工 → overdue（已逾期），与前端列表/详情口径一致
+ * - 输出格式 type:派生状态:到期日，多条以逗号分隔（如 performance:in_force:2026-12-31）
+ * - 代表记录口径：同一类型优先取「有效在保」的一条，其次取「已脱保」的一条，
+ *   最后取其他状态中 id 最大的一条（避免续保后把仍在保的记录顶掉）
  */
 export function bondSummarySql(alias = 't') {
+  const derivedStatus = bondStatusSql(
+    'b',
+    'COALESCE(mc_b.finish_date, mc_s.finish_date)',
+  );
   return `(SELECT GROUP_CONCAT(w.pair ORDER BY w.type SEPARATOR ',')
     FROM (
       SELECT b.type AS type,
         CONCAT(
           b.type, ':',
-          CASE
-            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date < CURDATE() THEN
-              CASE
-                WHEN COALESCE(mc_b.finish_date, mc_s.finish_date) IS NOT NULL THEN 'expired'
-                ELSE 'overdue'
-              END
-            ELSE b.status
-          END,
+          (${derivedStatus}),
           ':', COALESCE(DATE_FORMAT(b.end_date, '%Y-%m-%d'), '')
         ) AS pair,
         ROW_NUMBER() OVER (
           PARTITION BY b.type
           ORDER BY CASE
-            WHEN b.status = 'in_force' AND b.end_date IS NOT NULL AND b.end_date >= CURDATE() THEN 0
-            WHEN b.status = 'in_force' THEN 1
+            WHEN ${bondInForceSql('b')} THEN 0
+            WHEN (${derivedStatus}) = 'overdue' THEN 1
             ELSE 2
           END, b.id DESC
         ) AS rn

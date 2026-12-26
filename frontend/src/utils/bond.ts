@@ -69,10 +69,7 @@ export function bondVisual(item: BondSummaryItem): BondVisual {
 /** 担保条目的可读描述：类型 · 状态 · 到期情况 */
 export function bondItemText(item: BondSummaryItem): string {
   const typeText = enumText(BOND_TYPE, item.type, item.type);
-  const statusText =
-    item.status === 'overdue'
-      ? '已逾期'
-      : enumText(BOND_STATUS, item.status, item.status || '-');
+  const statusText = enumText(BOND_STATUS, item.status, item.status || '-');
   const days = bondDaysToDue(item.endDate);
   if (days === null) {
     return `${typeText}：${statusText}`;
@@ -97,7 +94,6 @@ type EffectiveStatusKind =
   | 'overdue'
   | 'expired'
   | 'refunded'
-  | 'replaced'
   | 'other';
 
 export interface EffectiveStatus {
@@ -108,9 +104,9 @@ export interface EffectiveStatus {
 }
 
 /**
- * 担保有效状态统一口径（列表 / 合同详情 Tab / 详情抽屉共用）：
- * - 物理状态只表达流程（pending / in_force / refunded / replaced / expired）
- * - in_force 按到期日派生临期/逾期：未竣工过期=已逾期，已竣工过期=已失效
+ * 担保有效状态统一口径（列表 / 合同详情 Tab / 详情抽屉共用，全 3 字标准状态）：
+ * - 待登记 / 担保中 / 已脱保 / 已过期 / 已退还
+ * - 临期（≤45天）保留 kind='near_due' 供到期列倒计时与详情提醒使用，状态标签仍为「担保中」
  */
 export function resolveEffectiveStatus(
   record: BondStatusLike,
@@ -120,26 +116,26 @@ export function resolveEffectiveStatus(
   if (status === 'pending') {
     return { kind: 'pending', label: '待登记', color: 'default', days };
   }
-  if (status === 'in_force') {
-    if (days !== null && days < 0) {
-      if (!record.contract_finish_date) {
-        return { kind: 'overdue', label: '已逾期', color: 'error', days };
-      }
-      return { kind: 'expired', label: '已失效', color: 'warning', days };
-    }
-    if (days !== null && days <= BOND_NEAR_DUE_DAYS) {
-      return { kind: 'near_due', label: '临期', color: 'warning', days };
-    }
-    return { kind: 'active', label: '担保中', color: 'processing', days };
+  if (status === 'overdue') {
+    return { kind: 'overdue', label: '已脱保', color: 'error', days };
+  }
+  if (status === 'expired' || status === 'replaced') {
+    return { kind: 'expired', label: '已过期', color: 'default', days };
   }
   if (status === 'refunded') {
     return { kind: 'refunded', label: '已退还', color: 'success', days };
   }
-  if (status === 'replaced') {
-    return { kind: 'replaced', label: '已续保', color: 'default', days };
-  }
-  if (status === 'expired') {
-    return { kind: 'expired', label: '已失效', color: 'warning', days };
+  if (status === 'in_force') {
+    if (days !== null && days < 0) {
+      if (!record.contract_finish_date) {
+        return { kind: 'overdue', label: '已脱保', color: 'error', days };
+      }
+      return { kind: 'expired', label: '已过期', color: 'default', days };
+    }
+    if (days !== null && days <= BOND_NEAR_DUE_DAYS) {
+      return { kind: 'near_due', label: '担保中', color: 'processing', days };
+    }
+    return { kind: 'active', label: '担保中', color: 'processing', days };
   }
   return {
     kind: 'other',

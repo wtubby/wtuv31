@@ -200,6 +200,7 @@ export const LOG_FIELDS: Record<string, LogModuleMeta> = {
       end_date: '到期日期',
       close_date: '实际终止日期',
       refund_amt: '实际退还金额',
+      undo_reason: '撤销原因',
       remarks: '备注',
     },
     enums: {

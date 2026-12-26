@@ -141,7 +141,12 @@ function noticeBondStatus(option: CrudOption | null) {
 
 const fields: CrudFieldConfig[] = [
   // 第一行：申请日期 / 付款日期（付款状态由日期自动判定，不在表单中编辑）
-  { name: 'apply_date', label: '申请日期', type: 'date' },
+  {
+    name: 'apply_date',
+    label: '申请日期',
+    type: 'date',
+    required: true,
+  },
   {
     name: 'pay_date',
     label: '付款日期',
@@ -175,14 +180,22 @@ const fields: CrudFieldConfig[] = [
     onChangeNotice: noticeBondStatus,
     span: 24,
   },
-  // 第三行：付款方（缺省取签约主体，可改为实际出款方，如第三方代付/银行代付）
+  // 第三行：签约组织 / 分包单位（由所选分包合同自动带出，仅文字展示）
   {
-    name: 'payer_name',
-    label: '付款方名称',
-    type: 'text',
-    required: true,
-    maxLength: 200,
-    placeholder: '默认取签约主体，可改为实际出款方（如银行）',
+    name: 'org_name',
+    label: '签约组织',
+    type: 'display',
+    optionsUrl: '/api/options/sub-contracts',
+    displayFrom: { field: 'sub_contract_id', textKey: 'org_name' },
+    placeholder: '选择合同后自动带出',
+  },
+  {
+    name: 'vendor_name',
+    label: '分包单位',
+    type: 'display',
+    optionsUrl: '/api/options/sub-contracts',
+    displayFrom: { field: 'sub_contract_id', textKey: 'vendor_name' },
+    placeholder: '选择合同后自动带出',
   },
   // 第四行：付款金额 / 合同金额（自动带出，只读）
   {
@@ -200,6 +213,16 @@ const fields: CrudFieldConfig[] = [
     optionsUrl: '/api/options/sub-contracts',
     displayFrom: { field: 'sub_contract_id', textKey: 'contract_amt' },
     placeholder: '选择合同后自动带出',
+  },
+  // 实际付款方：默认从分包合同签约主体带出，支持改为第三方代付/银行代付
+  {
+    name: 'payer_name',
+    label: '付款方名称',
+    type: 'text',
+    required: true,
+    maxLength: 200,
+    placeholder: '实际付款方（默认为合同签约主体，可改为第三方代付/银行代付）',
+    span: 24,
   },
   // 下方：列出所选分包合同分包单位的银行账户供选择
   {
@@ -352,23 +375,23 @@ const PayPage: React.FC = () => {
       ),
     },
     {
-      title: '付款方',
+      title: '组织名称',
       dataIndex: 'payer_name',
       width: 240,
       search: false,
       ellipsis: true,
     },
     {
-      title: '收款方',
-      dataIndex: 'vendor_name',
+      title: '收款单位',
+      dataIndex: 'acct_name',
       width: 240,
       search: false,
       ellipsis: true,
-      render: (_, record) => record.vendor_name || '-',
+      render: (_, record) => record.acct_name || '-',
     },
     {
       title: '收款账户',
-      dataIndex: 'acct_name',
+      dataIndex: 'acct_no',
       width: 240,
       search: false,
       render: (_, record) => (

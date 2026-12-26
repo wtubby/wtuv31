@@ -1,6 +1,8 @@
 import {
   BOND_JOIN_COLUMNS,
   BOND_JOIN_SQL,
+  bondNearDueSql,
+  bondStatusSql,
   bondSummarySql,
   mainBondsScopeSql,
   mainDocDownstreamSql,
@@ -73,12 +75,12 @@ function hasValue(value) {
 
 /**
  * 收款写入校验（新增与编辑共用）：
- * - 收款金额必须大于 0
+ * - 收款金额允许负数（发包方多付/操作错误退回冲账），但禁止 0 元
  * - 已到账时实际到账日期必填，且不得早于请款日期
  */
 function validateReceipt({ values }) {
-  if (!(Number(values.rec_amt) > 0)) {
-    return { error: '收款金额必须大于 0' };
+  if (Number(values.rec_amt) === 0) {
+    return { error: '收款金额不能为 0' };
   }
   if (values.status === 'received') {
     if (!values.rec_date) {
@@ -94,7 +96,7 @@ function validateReceipt({ values }) {
 /**
  * 付款写入校验（新增与编辑共用）：
  * - 付款金额允许负数（对方多付/操作错误退回冲账），但禁止 0 元
- * - 已付款时实际付款日期必填；有申请日期时不得早于申请日期
+ * - 已付款时实际付款日期必填，且不得早于申请日期
  */
 function validatePayment({ values }) {
   if (Number(values.pay_amt) === 0) {
@@ -208,38 +210,29 @@ const BOND_LOCKED_FIELDS = [
 /** 担保必须且只能归属一个合同，签约主体由所选合同约束 */
 async function validateBond({ mode, existing, values, conn }) {
   if (mode === 'create') {
-    if (values.status && values.status !== 'pending') {
-      return { error: '新建担保仅支持「待登记」状态，请通过登记流程办理' };
-    }
     for (const [field, label] of BOND_LOCKED_FIELDS) {
       if (hasValue(values[field])) {
         return { error: `${label}只能通过登记、退还或续保流程填写` };
       }
     }
   }
-  if (mode === 'update' && existing) {
-    if (String(values.status ?? '') !== String(existing.status ?? '')) {
-      return { error: '担保状态只能通过登记、退还或续保流程变更' };
+  if (mode === 'update' && existing && existing.actual_form) {
+    for (const [field, label] of [
+      ['main_contract_id', '关联总包合同'],
+      ['sub_contract_id', '关联分包合同'],
+      ['type', '担保类型'],
+    ]) {
+      if (String(values[field] ?? '') !== String(existing[field] ?? '')) {
+        return { error: `非待登记担保不允许修改${label}` };
+      }
     }
-    if (existing.status !== 'pending') {
-      for (const [field, label] of [
-        ['main_contract_id', '关联总包合同'],
-        ['sub_contract_id', '关联分包合同'],
-        ['type', '担保类型'],
-      ]) {
-        if (String(values[field] ?? '') !== String(existing[field] ?? '')) {
-          return { error: `非待登记担保不允许修改${label}` };
-        }
-      }
-      if (Number(values.plan_amt ?? 0) !== Number(existing.plan_amt ?? 0)) {
-        return { error: '非待登记担保不允许修改合同约定金额' };
-      }
-      if (
-        String(values.plan_form ?? 'any') !==
-        String(existing.plan_form ?? 'any')
-      ) {
-        return { error: '非待登记担保不允许修改合同约定形式' };
-      }
+    if (Number(values.plan_amt ?? 0) !== Number(existing.plan_amt ?? 0)) {
+      return { error: '非待登记担保不允许修改合同约定金额' };
+    }
+    if (
+      String(values.plan_form ?? 'any') !== String(existing.plan_form ?? 'any')
+    ) {
+      return { error: '非待登记担保不允许修改合同约定形式' };
     }
   }
   const mainContractId = Number(values.main_contract_id) || null;
@@ -300,9 +293,9 @@ async function validateBondDelete({ existing, conn }) {
   if (rows.length > 0) {
     return { error: '该担保已有后续续保记录，不允许删除' };
   }
-  if (existing.status !== 'pending') {
+  if (existing.actual_form) {
     return {
-      error: '仅待登记的担保可以删除，已登记、已退还或已续保的担保不允许删除',
+      error: '仅待登记的担保可以删除，已登记的担保不允许删除',
     };
   }
   return null;
@@ -587,7 +580,7 @@ const CONFIGS = [
       't.acct_name',
       'mc.contract_name',
     ],
-    orderBy: 't.id DESC',
+    orderBy: 't.rec_date DESC, t.id DESC',
     joins: [
       {
         sql: 'LEFT JOIN orgs o ON o.id = t.org_id',
@@ -639,7 +632,7 @@ const CONFIGS = [
         label: '收款金额',
         type: 'decimal',
         required: true,
-        min: 0,
+        // 允许负数（发包方多付/操作错误退回冲账），0 元由 beforeWrite 拦截
       },
       {
         name: 'payer_name',
@@ -738,7 +731,7 @@ const CONFIGS = [
         required: true,
         ref: SUB_REF,
       },
-      { name: 'apply_date', label: '申请日期', type: 'date' },
+      { name: 'apply_date', label: '申请日期', type: 'date', required: true },
       { name: 'pay_date', label: '付款日期', type: 'date' },
       {
         name: 'pay_amt',
@@ -963,6 +956,7 @@ const CONFIGS = [
     orgField: 'org_id',
     keywordColumns: [
       't.issuer',
+      't.bond_no',
       't.payee_acct_name',
       't.payer_acct_name',
       'mc.contract_name',
@@ -971,7 +965,7 @@ const CONFIGS = [
     orderBy: 't.id DESC',
     beforeWrite: validateBond,
     beforeDelete: validateBondDelete,
-    // 关联合同竣工日期：用于判断保函到期是否仍属已逾期（项目竣工后不再标逾期）
+    // 关联合同竣工日期：用于前端判断保函到期是否属已脱保（未竣工）或已过期（已竣工）
     extraColumns: [
       {
         alias: 'contract_finish_date',
@@ -979,29 +973,37 @@ const CONFIGS = [
       },
       { alias: 'file_count', expr: recordFileCountSql('bond', 't') },
     ],
-    // 方向筛选：上游=挂总包合同，下游=挂分包合同
-    // main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
+    computedFields: [{ name: 'status', expr: bondStatusSql('t') }],
+    // 方向与派生状态筛选：
+    // - main_contract_tree_id 优先：含总包直接担保 + 名下分包担保（调用方不要同时传 main_contract_id）
+    // - status 支持 5 个派生状态（pending/in_force/overdue/expired/refunded）及 near_due（45天内临期）
     extraWhere: (req) => {
+      const clauses = [];
+      const params = [];
       const treeId = Number(req.query.main_contract_tree_id);
       if (Number.isInteger(treeId) && treeId > 0) {
-        return {
-          clauses: [mainBondsScopeSql('t', '?')],
-          params: [treeId, treeId],
-        };
-      }
-      const direction = req.query.direction;
-      if (direction === 'upstream') {
-        return { clauses: ['t.main_contract_id IS NOT NULL'] };
-      }
-      if (direction === 'downstream') {
-        return {
-          clauses: [
+        clauses.push(mainBondsScopeSql('t', '?'));
+        params.push(treeId, treeId);
+      } else {
+        const direction = req.query.direction;
+        if (direction === 'upstream') {
+          clauses.push('t.main_contract_id IS NOT NULL');
+        } else if (direction === 'downstream') {
+          clauses.push(
             't.main_contract_id IS NULL',
             't.sub_contract_id IS NOT NULL',
-          ],
-        };
+          );
+        }
       }
-      return null;
+      const status =
+        typeof req.query.status === 'string' ? req.query.status : '';
+      if (status === 'near_due') {
+        clauses.push(bondNearDueSql('t'));
+      } else if (status) {
+        clauses.push(`(${bondStatusSql('t')}) = ?`);
+        params.push(status);
+      }
+      return clauses.length ? { clauses, params } : null;
     },
     joins: [{ sql: BOND_JOIN_SQL, columns: BOND_JOIN_COLUMNS }],
     fields: [
@@ -1063,9 +1065,9 @@ const CONFIGS = [
         name: 'status',
         label: '状态',
         type: 'enum',
-        default: 'pending',
-        enumValues: ['pending', 'in_force', 'refunded', 'expired', 'replaced'],
-        immutable: true,
+        computed: true,
+        customFilter: true,
+        enumValues: ['pending', 'in_force', 'overdue', 'expired', 'refunded'],
       },
       {
         name: 'renewed_from_id',

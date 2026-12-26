@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { pool } from '../db.mjs';
 import { requireAuth } from '../middleware/auth.mjs';
-import { BOND_JOIN_COLUMN_SQL, BOND_JOIN_SQL } from '../utils/contractSql.mjs';
+import {
+  BOND_JOIN_COLUMN_SQL,
+  BOND_JOIN_SQL,
+  bondStatusSql,
+} from '../utils/contractSql.mjs';
 import { fail, parseId } from '../utils/http.mjs';
 import { buildChanges, buildSnapshot, writeOpLog } from '../utils/opLog.mjs';
 import {
@@ -15,9 +19,9 @@ import { isValidDate, validateAccountFields } from '../utils/validation.mjs';
  * 担保（bonds）详情聚合与业务流程路由：
  * - GET  /:id/detail  记录详情 + 续保链（含联查合同/单位名称与 renewed_to_id）
  * - GET  /:id/logs    续保链上全部记录的操作日志
- * - POST /:id/register 登记（pending → in_force）
- * - POST /:id/refund   退还/解除（in_force → refunded）
- * - POST /:id/renew    续登记保函（原记录 → replaced，并新建一条 in_force 记录）
+ * - POST /:id/register 登记（待登记 → 担保中）
+ * - POST /:id/refund   退还（仅限现金担保：担保中/已脱保 → 已退还）
+ * - POST /:id/renew    续登记保函（原记录终止并派生为已过期，新建一条担保中记录）
  *
  * 挂载顺序：先于通用 CRUD 路由挂载到 /api/bond，未命中的 /、/:id 仍由通用 CRUD 处理。
  */
@@ -25,13 +29,23 @@ import { isValidDate, validateAccountFields } from '../utils/validation.mjs';
 const router = Router();
 const guard = [requireAuth, requireModulePermission('bond')];
 
-/** 担保记录统一查询（联查定义与 business.mjs 通用 CRUD 共用，并补充续保后向关联） */
+/** 担保记录统一查询（联查定义与 business.mjs 通用 CRUD 共用，并补充派生状态与续保后向关联） */
 const BOND_SELECT_SQL = `SELECT t.*,
     ${BOND_JOIN_COLUMN_SQL},
     COALESCE(mc.finish_date, smc.finish_date) AS contract_finish_date,
+    (${bondStatusSql('t')}) AS __computed_status,
     (SELECT b2.id FROM bonds b2 WHERE b2.renewed_from_id = t.id ORDER BY b2.id ASC LIMIT 1) AS renewed_to_id
   FROM bonds t
   ${BOND_JOIN_SQL}`;
+
+function applyComputedBondStatus(row) {
+  if (!row) return row;
+  if (Object.hasOwn(row, '__computed_status')) {
+    row.status = row.__computed_status;
+    delete row.__computed_status;
+  }
+  return row;
+}
 
 const LOG_FIELD_NAMES = [
   'org_id',
@@ -92,7 +106,7 @@ async function fetchBond(executor, id) {
     `${BOND_SELECT_SQL} WHERE t.id = ? LIMIT 1`,
     [id],
   );
-  return rows[0] ?? null;
+  return applyComputedBondStatus(rows[0] ?? null);
 }
 
 /** 续保链 id 列表：先向上追到链首，再向下广度展开，按记录先后（id 升序）返回 */
@@ -133,11 +147,12 @@ async function getChainIds(executor, startId) {
 
 async function fetchChainRows(executor, startId) {
   const ids = await getChainIds(executor, startId);
-  return queryRows(
+  const rows = await queryRows(
     executor,
     `${BOND_SELECT_SQL} WHERE t.id IN (?) ORDER BY t.id ASC`,
     [ids],
   );
+  return rows.map(applyComputedBondStatus);
 }
 
 /** 校验版本号并返回 { version } 或错误响应 */
@@ -275,7 +290,7 @@ router.post('/:id/register', ...guard, async (req, res) => {
     const existing = await lockBondForWrite(conn, req, res, id, version);
     if (!existing) return;
 
-    if (existing.status !== 'pending') {
+    if (existing.actual_form) {
       await conn.rollback();
       fail(res, '仅待登记的担保可以办理登记');
       return;
@@ -469,9 +484,19 @@ router.post('/:id/refund', ...guard, async (req, res) => {
     const existing = await lockBondForWrite(conn, req, res, id, version);
     if (!existing) return;
 
-    if (existing.status !== 'in_force') {
+    if (!existing.actual_form) {
       await conn.rollback();
-      fail(res, '仅担保中的记录可以办理退还');
+      fail(res, '请先登记担保后再办理退还');
+      return;
+    }
+    if (existing.actual_form !== 'cash') {
+      await conn.rollback();
+      fail(res, '仅现金担保需要办理退还，保函无需退还');
+      return;
+    }
+    if (existing.close_date) {
+      await conn.rollback();
+      fail(res, '该现金担保已办理退还');
       return;
     }
     const closeDate = textOf(body.close_date);
@@ -617,14 +642,28 @@ router.post('/:id/renew', ...guard, async (req, res) => {
     const existing = await lockBondForWrite(conn, req, res, id, version);
     if (!existing) return;
 
-    if (existing.status !== 'in_force') {
+    if (!existing.actual_form) {
       await conn.rollback();
-      fail(res, '仅担保中的担保可以办理续登记');
+      fail(res, '请先登记保函后再办理续保');
       return;
     }
     if (existing.actual_form !== 'letter') {
       await conn.rollback();
       fail(res, '仅实际缴纳形式为保函的担保可以续登记保函');
+      return;
+    }
+    if (existing.close_date) {
+      await conn.rollback();
+      fail(res, '该保函已终止，不能重复续登记');
+      return;
+    }
+    const [childRows] = await conn.query(
+      'SELECT id FROM bonds WHERE renewed_from_id = ? LIMIT 1',
+      [id],
+    );
+    if (childRows.length > 0) {
+      await conn.rollback();
+      fail(res, '该保函已有后续续保记录，不能重复续登记');
       return;
     }
 
@@ -686,15 +725,15 @@ router.post('/:id/renew', ...guard, async (req, res) => {
       return;
     }
 
-    // 原保函标记为已续保（关闭日期为换单/终止日期）
+    // 原保函记录终止日期，状态自动派生为「已过期」（数据库 status 同步写为 expired 兼容）
     const nextOld = {
       ...existing,
-      status: 'replaced',
+      status: 'expired',
       close_date: oldCloseDate,
     };
     await conn.query(
       `UPDATE bonds
-          SET status = 'replaced', close_date = ?, version = version + 1, updated_at = NOW()
+          SET status = 'expired', close_date = ?, version = version + 1, updated_at = NOW()
         WHERE id = ? AND version = ?`,
       [oldCloseDate, id, version],
     );
@@ -762,6 +801,86 @@ router.post('/:id/renew', ...guard, async (req, res) => {
     await conn.rollback().catch(() => {});
     console.error(`[bond-detail] renew ${id} failed:`, error);
     fail(res, '续登记保函失败', '500');
+  } finally {
+    conn.release();
+  }
+});
+
+/* ------------------------------- 撤销退还（仅现金） ------------------------------- */
+
+router.post('/:id/undo-refund', ...guard, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) {
+    fail(res, '担保ID不合法');
+    return;
+  }
+  const body = req.body ?? {};
+  const version = parseVersion(body, res);
+  if (version === null) return;
+
+  const reason = optionalText(body.reason);
+  if (!reason) {
+    fail(res, '请填写撤销退还原因');
+    return;
+  }
+  const reasonError = tooLong(reason, 200, '撤销原因');
+  if (reasonError) {
+    fail(res, reasonError);
+    return;
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const existing = await lockBondForWrite(conn, req, res, id, version);
+    if (!existing) return;
+
+    if (existing.actual_form !== 'cash') {
+      await conn.rollback();
+      fail(res, '仅现金担保支持撤销退还');
+      return;
+    }
+    if (!existing.close_date) {
+      await conn.rollback();
+      fail(res, '该现金担保尚未办理退还，无需撤销');
+      return;
+    }
+
+    const next = {
+      ...existing,
+      status: 'in_force',
+      close_date: null,
+      refund_amt: null,
+      payee_acct_name: null,
+      payee_acct_no: null,
+      payee_acct_bank: null,
+    };
+    await conn.query(
+      `UPDATE bonds
+          SET status = 'in_force', close_date = NULL, refund_amt = NULL,
+              payee_acct_name = NULL, payee_acct_no = NULL, payee_acct_bank = NULL,
+              version = version + 1, updated_at = NOW()
+        WHERE id = ? AND version = ?`,
+      [id, version],
+    );
+    const changes = buildChanges(pickLogFields(existing), pickLogFields(next));
+    changes.undo_reason = { from: null, to: reason };
+    await writeOpLog(conn, {
+      orgId: existing.org_id ?? null,
+      module: 'bond',
+      recordId: existing.id,
+      recordLabel: existing.type ?? null,
+      action: 'update',
+      operator: req.currentUser,
+      changes,
+    });
+    await conn.commit();
+    const updated = await fetchBond(pool, id);
+    res.send({ success: true, data: updated });
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    console.error(`[bond-detail] undo-refund ${id} failed:`, error);
+    fail(res, '撤销退还失败', '500');
   } finally {
     conn.release();
   }

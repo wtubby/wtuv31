@@ -87,6 +87,11 @@ interface BondRefundPayload {
   remarks?: string | null;
 }
 
+interface BondUndoRefundPayload {
+  version: number;
+  reason: string;
+}
+
 interface BondRenewPayload {
   version: number;
   issuer: string;
@@ -173,6 +178,14 @@ export async function registerBond(id: number, data: BondRegisterPayload) {
 export async function refundBond(id: number, data: BondRefundPayload) {
   return request<{ success: boolean; data: BondRecord }>(
     `/api/bond/${id}/refund`,
+    { method: 'POST', data },
+  );
+}
+
+/** 撤销现金担保退还 POST /api/bond/:id/undo-refund */
+export async function undoRefundBond(id: number, data: BondUndoRefundPayload) {
+  return request<{ success: boolean; data: BondRecord }>(
+    `/api/bond/${id}/undo-refund`,
     { method: 'POST', data },
   );
 }

@@ -74,15 +74,25 @@ export const BOND_TYPE: EnumDict = {
 };
 export const BOND_TYPE_OPTIONS = toOptions(BOND_TYPE);
 
-/** 担保状态 */
+/** 担保状态（统一 3 字状态，全部由业务字段派生） */
 export const BOND_STATUS: EnumDict = {
   pending: { label: '待登记', color: 'default' },
   in_force: { label: '担保中', color: 'processing' },
+  overdue: { label: '已脱保', color: 'error' },
+  expired: { label: '已过期', color: 'default' },
   refunded: { label: '已退还', color: 'success' },
-  expired: { label: '已失效', color: 'warning' },
-  replaced: { label: '已续保', color: 'default' },
 };
 export const BOND_STATUS_OPTIONS = toOptions(BOND_STATUS);
+
+/** 担保列表状态筛选选项（含「临期」快捷预警筛选） */
+export const BOND_FILTER_STATUS_OPTIONS = [
+  { value: 'pending', label: '待登记' },
+  { value: 'in_force', label: '担保中' },
+  { value: 'near_due', label: '临期' },
+  { value: 'overdue', label: '已脱保' },
+  { value: 'expired', label: '已过期' },
+  { value: 'refunded', label: '已退还' },
+];
 
 /** 担保约定形式 */
 export const BOND_PLAN_FORM: EnumDict = {

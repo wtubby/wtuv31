@@ -12,9 +12,9 @@ import type {
 import CrudPage from '@/components/CrudPage';
 import {
   BOND_ACTUAL_FORM,
+  BOND_FILTER_STATUS_OPTIONS,
   BOND_PLAN_FORM,
   BOND_PLAN_FORM_OPTIONS,
-  BOND_STATUS_OPTIONS,
   BOND_TYPE,
   BOND_TYPE_OPTIONS,
   enumColor,
@@ -126,7 +126,7 @@ const toolbarFilters: CrudToolbarFilter[] = [
   {
     type: 'segmented',
     name: 'status',
-    options: BOND_STATUS_OPTIONS,
+    options: BOND_FILTER_STATUS_OPTIONS,
   },
   {
     type: 'select',
@@ -137,7 +137,7 @@ const toolbarFilters: CrudToolbarFilter[] = [
   {
     type: 'keyword',
     name: 'keyword',
-    placeholder: '搜索合同 / 开立机构 / 账户名',
+    placeholder: '搜索合同 / 保函编号 / 开立机构 / 账户名',
   },
 ];
 
@@ -175,10 +175,36 @@ const BondPage: React.FC = () => {
     {
       title: '到期日期',
       dataIndex: 'end_date',
-      width: 100,
+      width: 136,
       sorter: true,
       search: false,
-      render: (_, record) => record.end_date ?? '-',
+      render: (_, record) => {
+        if (!record.end_date) {
+          return '-';
+        }
+        const effective = resolveEffectiveStatus(record);
+        if (effective.kind === 'near_due' && effective.days !== null) {
+          return (
+            <div>
+              <div>{record.end_date}</div>
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                剩 {effective.days} 天
+              </Typography.Text>
+            </div>
+          );
+        }
+        if (effective.kind === 'overdue' && effective.days !== null) {
+          return (
+            <div>
+              <div>{record.end_date}</div>
+              <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                脱保 {Math.abs(effective.days)} 天
+              </Typography.Text>
+            </div>
+          );
+        }
+        return record.end_date;
+      },
     },
     {
       title: '状态',

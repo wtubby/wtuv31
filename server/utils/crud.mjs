@@ -411,6 +411,7 @@ export function createCrudRouter(config) {
         }
       }
       for (const field of config.fields) {
+        if (field.customFilter) continue;
         if (
           field.type !== 'enum' &&
           field.type !== 'ref' &&

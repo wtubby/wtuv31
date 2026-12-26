@@ -77,14 +77,23 @@ const fields: CrudFieldConfig[] = [
     },
     span: 24,
   },
-  // 第三行：付款方（缺省取发包单位，可改为实际付款方，如第三方代付/银行代付）
+  // 第三行：签约组织 / 发包单位（由所选总包合同自动带出，仅文字展示）
+
   {
-    name: 'payer_name',
-    label: '付款方名称',
-    type: 'text',
-    required: true,
-    maxLength: 200,
-    placeholder: '默认取发包单位，可改为实际付款方（如银行）',
+    name: 'client_name',
+    label: '发包单位',
+    type: 'display',
+    optionsUrl: '/api/options/main-contracts',
+    displayFrom: { field: 'main_contract_id', textKey: 'client_name' },
+    placeholder: '选择合同后自动带出',
+  },
+  {
+    name: 'org_name',
+    label: '签约组织',
+    type: 'display',
+    optionsUrl: '/api/options/main-contracts',
+    displayFrom: { field: 'main_contract_id', textKey: 'org_name' },
+    placeholder: '选择合同后自动带出',
   },
   // 第四行：收款金额 / 合同金额（自动带出，只读）
   {
@@ -92,7 +101,8 @@ const fields: CrudFieldConfig[] = [
     label: '收款金额',
     type: 'decimal',
     required: true,
-    min: 0.01,
+    // 允许负数（发包方多付/操作错误退回冲账），禁止 0 元
+    forbidZero: true,
   },
   {
     name: 'contract_amt',
@@ -101,6 +111,16 @@ const fields: CrudFieldConfig[] = [
     optionsUrl: '/api/options/main-contracts',
     displayFrom: { field: 'main_contract_id', textKey: 'contract_amt' },
     placeholder: '选择合同后自动带出',
+  },
+  // 实际付款方：默认从总包合同发包单位带出，支持改为第三方代付/银行代付
+  {
+    name: 'payer_name',
+    label: '付款方名称',
+    type: 'text',
+    required: true,
+    maxLength: 200,
+    placeholder: '实际付款方（默认为合同发包单位，可改为第三方代付/银行代付）',
+    span: 24,
   },
   // 下方：列出所选合同承包单位（我方签约主体）的银行账户供选择
   {
@@ -241,22 +261,28 @@ const ReceivePage: React.FC = () => {
       width: 110,
       search: false,
       align: 'right',
-      render: (_, record) => formatAmount(record.rec_amt),
+      render: (_, record) => (
+        <Typography.Text
+          type={Number(record.rec_amt) < 0 ? 'danger' : undefined}
+        >
+          {formatAmount(record.rec_amt)}
+        </Typography.Text>
+      ),
     },
     {
-      title: '付款方',
+      title: '发包单位',
       dataIndex: 'payer_name',
       width: 240,
       search: false,
       ellipsis: true,
     },
     {
-      title: '收款方',
-      dataIndex: 'org_name',
+      title: '收款单位',
+      dataIndex: 'acct_name',
       width: 240,
       search: false,
       ellipsis: true,
-      render: (_, record) => record.org_name || '-',
+      render: (_, record) => record.acct_name || '-',
     },
     {
       title: '收款账户',

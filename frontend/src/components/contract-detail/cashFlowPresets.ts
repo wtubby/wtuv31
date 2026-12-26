@@ -37,7 +37,7 @@ export const RECEIVE_FLOW: CashFlowTabConfig = {
     applyDateRequired: true,
     // 收款记录列表不展示请款日期列（新增表单仍保留该字段）
     showApplyDate: false,
-    allowNegativeAmount: false,
+    allowNegativeAmount: true,
     dateBeforeMessage: '实际到账日期不能早于请款日期',
   },
 };
@@ -75,7 +75,7 @@ export const PAYMENT_FLOW: CashFlowTabConfig = {
       '实际付款方（默认为合同签约主体，可改为第三方代付/银行代付）',
   },
   behavior: {
-    applyDateRequired: false,
+    applyDateRequired: true,
     // 付款记录列表不展示申请日期列（新增表单仍保留该字段）
     showApplyDate: false,
     allowNegativeAmount: true,
